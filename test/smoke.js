@@ -1,0 +1,119 @@
+// Smoke test: boots the server (in-memory DB), seeds, and exercises the
+// main flows: storefront, estimate, register, order (cash + pix), admin
+// login, pix block, confirm pix, status change, receipt, zones validation.
+const { spawn } = require('child_process');
+const assert = require('assert');
+
+const PORT = 3456;
+const base = `http://127.0.0.1:${PORT}`;
+let cookie = '';
+
+async function req(path, opts = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+  if (cookie) headers.Cookie = cookie;
+  const r = await fetch(base + path, { ...opts, headers });
+  const set = r.headers.get('set-cookie');
+  if (set) cookie = set.split(';')[0];
+  const text = await r.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch (e) {}
+  return { status: r.status, json, text };
+}
+
+function waitForServer(proc) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('server did not start')), 20000);
+    proc.stdout.on('data', (d) => { if (String(d).includes('rodando na porta')) { clearTimeout(t); resolve(); } });
+    proc.stderr.on('data', (d) => process.stderr.write(d));
+  });
+}
+
+(async () => {
+  const proc = spawn('node', ['server.js'], { cwd: __dirname + '/..', env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let failed = null;
+  try {
+    await waitForServer(proc);
+    // The server auto-seeds on boot when the tables are empty.
+
+    let r = await req('/api/storefront');
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.json.products.length, 72, 'expected 72 products, got ' + r.json.products.length);
+    assert.strictEqual(r.json.zones.length, 4);
+    assert.strictEqual(r.json.whatsapp, '5547988493651');
+    console.log('storefront: 72 products, 4 zones OK');
+
+    r = await req('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({ lat: -26.475, lng: -48.96 }) });
+    assert.strictEqual(r.json.fee_cents, 500, '0.3km should be R$5 zone');
+    console.log('estimate ~0.3km -> R$5 OK');
+
+    r = await req('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({}) });
+    assert.strictEqual(r.json.fee_cents, null, 'no location -> fee null');
+    console.log('estimate no location -> null OK');
+
+    // customer register + cash order with change
+    r = await req('/api/auth/register', { method: 'POST', body: JSON.stringify({ name: 'Teste Silva', phone: '47999990000', password: '1234', street: 'Rua Teste, 10', neighbourhood: 'Bananal do Sul', city: 'Guaramirim', lat: -26.475, lng: -48.96 }) });
+    assert.strictEqual(r.status, 200, 'register: ' + JSON.stringify(r.json));
+    console.log('register OK');
+
+    const burger = (await req('/api/storefront')).json.products.find((p) => p.name === 'Bacon Burguer');
+    r = await req('/api/orders', { method: 'POST', body: JSON.stringify({ items: [{ id: burger.id, qty: 1 }], payment_method: 'cash', cash_amount_cents: 5000, delivery_type: 'delivery' }) });
+    assert.strictEqual(r.status, 200, 'cash order: ' + JSON.stringify(r.json));
+    assert.strictEqual(r.json.total_cents, 2800 + 500);
+    assert.strictEqual(r.json.change_cents, 5000 - 3300);
+    console.log('cash order total R$33, change R$17 OK');
+
+    // cash below total must be rejected
+    r = await req('/api/orders', { method: 'POST', body: JSON.stringify({ items: [{ id: burger.id, qty: 1 }], payment_method: 'cash', cash_amount_cents: 1000, delivery_type: 'delivery' }) });
+    assert.strictEqual(r.status, 400, 'cash below total should be rejected');
+    console.log('cash below total rejected OK');
+
+    // pix order: blocked from preparing until confirmed
+    r = await req('/api/orders', { method: 'POST', body: JSON.stringify({ items: [{ id: burger.id, qty: 1 }], payment_method: 'pix', delivery_type: 'pickup' }) });
+    assert.strictEqual(r.status, 200);
+    const pixId = r.json.order_id;
+    console.log('pix order #' + pixId + ' OK');
+
+    // admin login (fresh cookie jar)
+    cookie = '';
+    r = await req('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: 'pancho123' }) });
+    assert.strictEqual(r.status, 200, 'admin login: ' + JSON.stringify(r.json));
+    console.log('admin login OK');
+
+    r = await req(`/api/admin/orders/${pixId}/status`, { method: 'POST', body: JSON.stringify({ status: 'preparing' }) });
+    assert.strictEqual(r.status, 400, 'pix must be blocked before confirm');
+    console.log('pix blocked from preparing OK');
+
+    r = await req(`/api/admin/orders/${pixId}/confirm-pix`, { method: 'POST' });
+    assert.strictEqual(r.status, 200);
+    r = await req(`/api/admin/orders/${pixId}/status`, { method: 'POST', body: JSON.stringify({ status: 'preparing' }) });
+    assert.strictEqual(r.status, 200, 'pix allowed after confirm');
+    console.log('confirm pix -> preparing OK');
+
+    r = await req(`/api/admin/orders/${pixId}/mark-printed`, { method: 'POST' });
+    assert.strictEqual(r.status, 200);
+    r = await req(`/receipt/${pixId}`);
+    assert.strictEqual(r.status, 200);
+    assert.ok(r.text.includes('PAGO COM PIX'), 'receipt should show PAGO COM PIX');
+    assert.ok(r.text.includes('Bacon Burguer'));
+    console.log('receipt with PAGO COM PIX OK');
+
+    // zones validation: gap must fail
+    r = await req('/api/admin/zones', { method: 'POST', body: JSON.stringify({ zones: [{ min_km: 0, max_km: 5, fee_cents: 500 }, { min_km: 7, max_km: 10, fee_cents: 1200 }] }) });
+    assert.strictEqual(r.status, 400, 'zone gap should fail');
+    console.log('zone gap validation OK');
+
+    r = await req('/api/admin/data');
+    assert.strictEqual(r.status, 200);
+    assert.ok(r.json.finance.total_orders >= 2);
+    assert.ok(r.json.finance.best_sellers.some((b) => b.name === 'Bacon Burguer'));
+    console.log('admin finance OK, orders:', r.json.finance.total_orders);
+
+    console.log('SMOKE TEST PASSED');
+  } catch (e) {
+    failed = e;
+    console.error('SMOKE TEST FAILED:', e);
+  } finally {
+    proc.kill();
+    process.exit(failed ? 1 : 0);
+  }
+})();
