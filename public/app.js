@@ -1,0 +1,155 @@
+// Pancho — storefront
+const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+let store = null, cart = {}, cat = 'Todos', coords = null, fee = null, customer = null;
+
+const $ = (id) => document.getElementById(id);
+const theme = localStorage.getItem('pancho_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+document.documentElement.setAttribute('data-theme', theme);
+$('themeBtn').onclick = () => {
+  const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', t);
+  localStorage.setItem('pancho_theme', t);
+};
+
+async function api(path, opts) {
+  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Erro ao falar com o servidor.');
+  return j;
+}
+
+async function load() {
+  store = await api('/api/storefront');
+  $('shopInfo').textContent = `${store.address} — ${store.hours} — WhatsApp (47) 98849-3651`;
+  $('footInfo').textContent = `${store.address} — ${store.hours}`;
+  $('pixInfo').textContent = store.pix_key ? `(chave Pix: ${store.pix_key} — ${store.pix_name})` : '(a chave Pix é combinada no WhatsApp)';
+  const cats = ['Todos', ...new Set(store.products.map((p) => p.category))];
+  $('cats').innerHTML = cats.map((c) => `<button type="button" data-cat="${c}" class="${c === cat ? 'active' : ''}">${c}</button>`).join('');
+  document.querySelectorAll('#cats button').forEach((b) => (b.onclick = () => { cat = b.dataset.cat; render(); }));
+  render();
+  refreshMe();
+}
+
+function render() {
+  const q = ($('search').value || '').toLowerCase();
+  const list = store.products.filter((p) => (cat === 'Todos' || p.category === cat) && (p.name + ' ' + p.description).toLowerCase().includes(q));
+  $('menu').innerHTML = list.map((p) => `
+    <article class="card">
+      <h3>${p.name}</h3>
+      <p>${p.description}</p>
+      <div class="row"><span class="price">${p.price_from ? 'a partir de ' : ''}${BRL(p.price_cents)}</span>
+      <button type="button" onclick="addToCart(${p.id})">Adicionar</button></div>
+    </article>`).join('') || '<p class="note">Nada encontrado nessa busca.</p>';
+}
+
+window.addToCart = (id) => { cart[id] = (cart[id] || 0) + 1; renderCart(); };
+function renderCart() {
+  const n = Object.values(cart).reduce((a, b) => a + b, 0);
+  $('cartCount').textContent = n; $('cartCount2').textContent = n;
+  let total = 0;
+  $('cartItems').innerHTML = Object.entries(cart).map(([id, qty]) => {
+    const p = store.products.find((x) => x.id === Number(id));
+    total += p.price_cents * qty;
+    return `<div class="line"><span>${qty}x ${p.name}</span><span>${BRL(p.price_cents * qty)} <button class="ghost small" type="button" onclick="rmCart(${id})">−</button></span></div>`;
+  }).join('') || '<p class="note">Sacola vazia.</p>';
+  $('cartTotal').textContent = BRL(total + (fee || 0));
+  updateChange();
+}
+window.rmCart = (id) => { cart[id]--; if (cart[id] <= 0) delete cart[id]; renderCart(); };
+
+$('search').oninput = render;
+const openDrawer = () => $('drawer').classList.add('open');
+const closeDrawer = () => $('drawer').classList.remove('open');
+$('cartBtn').onclick = openDrawer; $('cartBtn2').onclick = openDrawer; $('closeDrawer').onclick = closeDrawer;
+
+document.querySelectorAll('input[name="dtype"]').forEach((r) => (r.onchange = () => {
+  $('deliveryBox').style.display = r.value === 'delivery' ? '' : 'none';
+  if (r.value === 'pickup') { fee = 0; $('feeInfo').textContent = 'Retirada no balcão — sem taxa.'; }
+  renderCart();
+}));
+document.querySelectorAll('input[name="pay"]').forEach((r) => (r.onchange = () => {
+  $('cashBox').classList.toggle('hidden', r.value !== 'cash');
+  updateChange();
+}));
+$('fCash').oninput = updateChange;
+function updateChange() {
+  const total = Object.entries(cart).reduce((a, [id, q]) => a + store.products.find((x) => x.id === Number(id)).price_cents * q, 0) + (fee || 0);
+  const cash = Number($('fCash').value || 0);
+  $('changeInfo').textContent = cash ? (cash >= total ? `Troco: ${BRL(Math.round((cash - total) * 100))}` : `Faltam ${BRL(Math.round((total - cash) * 100))} — o valor é menor que o total.`) : '';
+}
+
+$('geoBtn').onclick = () => {
+  navigator.geolocation?.getCurrentPosition(async (pos) => {
+    coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    const est = await api('/api/estimate-delivery', { method: 'POST', body: JSON.stringify(coords) });
+    applyFee(est);
+  }, () => { $('feeInfo').textContent = 'Não consegui sua localização — digite o endereço.'; });
+};
+async function applyFee(est) {
+  if (est.fee_cents === null) { fee = null; $('feeInfo').textContent = 'Taxa de entrega a combinar no WhatsApp.'; }
+  else { fee = est.fee_cents; $('feeInfo').textContent = `Você está a ${est.distance_km} km — taxa ${BRL(fee)}.`; }
+  renderCart();
+}
+async function estimateFromAddress() {
+  const addr = [$('fStreet').value, $('fNeighbourhood').value, $('fCity').value].filter(Boolean).join(', ');
+  if (addr.length < 8) return;
+  const est = await api('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({ address: addr }) });
+  if (est.lat) coords = { lat: est.lat, lng: est.lng };
+  applyFee(est);
+}
+['fStreet', 'fNeighbourhood', 'fCity'].forEach((id) => $(id).addEventListener('change', estimateFromAddress));
+
+async function refreshMe() {
+  const { customer: c } = await api('/api/auth/me');
+  customer = c;
+  if (c) {
+    $('accountBtn').textContent = `Olá, ${c.name.split(' ')[0]} (sair)`;
+    $('fName').value = c.name; $('fPhone').value = c.phone;
+    $('fStreet').value = c.street || ''; $('fNeighbourhood').value = c.neighbourhood || ''; $('fCity').value = c.city || 'Guaramirim';
+    $('loginBox').classList.add('hidden');
+    if (c.lat) { coords = { lat: c.lat, lng: c.lng }; const est = await api('/api/estimate-delivery', { method: 'POST', body: JSON.stringify(coords) }); applyFee(est); }
+    const { orders } = await api('/api/my-orders');
+    $('myOrders').innerHTML = orders.map((o) => `<div class="line"><span>#${o.id} — ${o.status} — ${BRL(o.total_cents)}</span><span>${new Date(o.created_at).toLocaleDateString('pt-BR')}</span></div>`).join('') || '<p class="note">Nenhum pedido ainda.</p>';
+  } else {
+    $('accountBtn').textContent = 'Entrar';
+    $('loginBox').classList.remove('hidden');
+  }
+}
+$('accountBtn').onclick = async () => {
+  if (customer) { await api('/api/auth/logout', { method: 'POST' }); customer = null; refreshMe(); return; }
+  const phone = prompt('Celular cadastrado:');
+  const pass = prompt('Senha:');
+  if (!phone || !pass) return;
+  try { await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ phone, password: pass }) }); refreshMe(); }
+  catch (e) { alert(e.message); }
+};
+
+$('placeOrder').onclick = async () => {
+  try {
+    const pay = document.querySelector('input[name="pay"]:checked').value;
+    const dtype = document.querySelector('input[name="dtype"]:checked').value;
+    if (!Object.keys(cart).length) return alert('Sua sacola está vazia.');
+    if (!customer && $('fPass').value) {
+      await api('/api/auth/register', { method: 'POST', body: JSON.stringify({
+        name: $('fName').value, phone: $('fPhone').value, password: $('fPass').value,
+        street: $('fStreet').value, neighbourhood: $('fNeighbourhood').value, city: $('fCity').value,
+        lat: coords?.lat, lng: coords?.lng,
+      }) });
+      await refreshMe();
+    }
+    const body = {
+      items: Object.entries(cart).map(([id, qty]) => ({ id: Number(id), qty })),
+      payment_method: pay, notes: $('fNotes').value,
+      customer_name: $('fName').value, customer_phone: $('fPhone').value,
+      address_text: [$('fStreet').value, $('fNeighbourhood').value, $('fCity').value].filter(Boolean).join(', '),
+      lat: coords?.lat, lng: coords?.lng, delivery_type: dtype,
+      cash_amount_cents: pay === 'cash' ? Math.round(Number($('fCash').value || 0) * 100) : null,
+    };
+    const r = await api('/api/orders', { method: 'POST', body: JSON.stringify(body) });
+    cart = {}; fee = null; renderCart();
+    $('orderMsg').innerHTML = `Pedido #${r.order_id} registrado! Total ${BRL(r.total_cents)}${r.change_cents ? ` — troco de ${BRL(r.change_cents)}` : ''}.<br><a href="${r.whatsapp_link}" target="_blank" rel="noopener">Confirmar no WhatsApp da loja</a>${store.pix_key && pay === 'pix' ? `<br>Pix: ${store.pix_key} (${store.pix_name})` : ''}`;
+    refreshMe();
+  } catch (e) { alert(e.message); }
+};
+
+load().catch((e) => { $('menu').innerHTML = `<p>Não consegui carregar o cardápio: ${e.message}</p>`; });
