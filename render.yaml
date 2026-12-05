@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: panchoburguer
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm run seed && npm start
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: WHATSAPP_NUMBER
+        value: "5547988493651"
+      - key: PIX_KEY
+        sync: false
+      - key: PIX_NAME
+        sync: false
+      - key: STORE_LAT
+        value: "-26.47291"
+      - key: STORE_LNG
+        value: "-48.95569"
