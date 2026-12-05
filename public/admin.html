@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Área do dono — Pancho Artesanal Burguer</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="wrap topbar">
+  <div class="brand">Área do dono<small>Pancho Artesanal Burguer</small></div>
+  <div class="spacer"></div>
+  <button class="ghost small" id="themeBtn" type="button">Claro | Escuro</button>
+  <a class="btn ghost" href="/">Ver a loja</a>
+  <button class="ghost small hidden" id="logoutBtn" type="button">Sair</button>
+</div></header>
+<main class="wrap">
+  <section id="loginBox">
+    <h1>Entrar na área do dono</h1>
+    <label>Senha do administrador</label>
+    <input id="adminPass" type="password" placeholder="Senha">
+    <p style="margin-top:12px"><button id="loginBtn" type="button">Entrar</button></p>
+    <p id="loginMsg" class="note"></p>
+  </section>
+
+  <section id="panel" class="hidden">
+    <div class="tabs">
+      <button type="button" data-tab="orders" class="active">Pedidos</button>
+      <button type="button" data-tab="finance">Financeiro</button>
+      <button type="button" data-tab="menu">Cardápio</button>
+      <button type="button" data-tab="zones">Taxas de entrega</button>
+      <button type="button" data-tab="settings">Ajustes</button>
+      <button type="button" data-tab="counter">Novo pedido (balcão)</button>
+    </div>
+
+    <div id="tab-orders">
+      <div class="tabs" id="stageFilters"></div>
+      <p class="note">Atualiza sozinho a cada 15 segundos.</p>
+      <div id="orders"></div>
+    </div>
+
+    <div id="tab-finance" class="hidden">
+      <div class="two" id="finance"></div>
+      <h3>Mais vendidos</h3><div id="best"></div>
+      <h3>Por forma de pagamento</h3><div id="byPay"></div>
+    </div>
+
+    <div id="tab-menu" class="hidden">
+      <h3>Adicionar / editar produto</h3>
+      <div class="two">
+        <div><label>Nome</label><input id="pName"><label>Descrição / ingredientes</label><input id="pDesc"><label>Categoria</label><input id="pCat" list="catsList"><datalist id="catsList"></datalist></div>
+        <div><label>Preço (R$)</label><input id="pPrice" type="number" step="0.01" min="0"><label><input type="checkbox" id="pFrom" style="width:auto"> Preço "a partir de"</label><label><input type="checkbox" id="pActive" checked style="width:auto"> Ativo no cardápio</label>
+        <p style="margin-top:12px"><button id="pSave" type="button">Salvar produto</button></p></div>
+      </div>
+      <input type="hidden" id="pId">
+      <h3>Cardápio</h3><div id="menuList"></div>
+    </div>
+
+    <div id="tab-zones" class="hidden">
+      <h3>Faixas de taxa por distância</h3>
+      <p class="note">A primeira faixa começa em 0 km e cada faixa começa onde a anterior termina — sem buraco nem sobreposição. A última pode ficar aberta (sem limite).</p>
+      <div id="zoneList"></div>
+      <p><button id="zoneAdd" type="button" class="ghost">+ Adicionar faixa</button>
+      <button id="zoneSave" type="button">Salvar faixas</button></p>
+      <p id="zoneMsg" class="note"></p>
+    </div>
+
+    <div id="tab-settings" class="hidden">
+      <h3>Ajustes da loja</h3>
+      <label>WhatsApp da loja (só números, com DDD e 55)</label><input id="sWhatsapp">
+      <label>Chave Pix</label><input id="sPixKey">
+      <label>Nome do titular do Pix</label><input id="sPixName">
+      <label>Latitude da loja</label><input id="sLat">
+      <label>Longitude da loja</label><input id="sLng">
+      <label>Endereço</label><input id="sAddress">
+      <label>Horários</label><input id="sHours">
+      <p style="margin-top:12px"><button id="sSave" type="button">Salvar ajustes</button></p>
+      <p id="sMsg" class="note"></p>
+    </div>
+
+    <div id="tab-counter" class="hidden">
+      <h3>Novo pedido de balcão / telefone</h3>
+      <label>Buscar cliente cadastrado</label>
+      <input id="cSearch" placeholder="Nome ou celular">
+      <div id="cResults"></div>
+      <label>Nome</label><input id="cName">
+      <label>Celular</label><input id="cPhone">
+      <label>Endereço</label><input id="cAddress">
+      <h4>Itens do pedido</h4>
+      <div class="tabs" id="cCats"></div>
+      <div id="cItems"></div>
+      <div class="total"><span>Total</span><span id="cTotal">R$ 0,00</span></div>
+      <label>Pagamento</label>
+      <select id="cPay"><option value="pix">Pix</option><option value="cash">Dinheiro</option><option value="card">Cartão na maquininha</option></select>
+      <div id="cCashBox" class="hidden"><label>Vai pagar com quanto? (R$)</label><input id="cCash" type="number" step="0.01"></div>
+      <label>Taxa manual (só se o cliente não tiver localização)</label>
+      <input id="cManualFee" type="number" step="0.01" placeholder="Ex.: 8">
+      <p style="margin-top:12px"><button id="cCreate" type="button">Registrar pedido</button></p>
+      <p id="cMsg" class="note"></p>
+    </div>
+  </section>
+</main>
+<script src="/admin.js"></script>
+</body>
+</html>
