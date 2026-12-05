@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pancho Artesanal Burguer — Guaramirim</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="wrap topbar">
+  <div class="brand">Pancho Artesanal Burguer<small>feito à mão, com carinho — Guaramirim/SC</small></div>
+  <div class="spacer"></div>
+  <button class="ghost small" id="themeBtn" type="button">Claro | Escuro</button>
+  <button class="ghost small" id="accountBtn" type="button">Entrar</button>
+  <button id="cartBtn" type="button">Sacola (<span id="cartCount">0</span>)</button>
+</div></header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>Um lanche de verdade, feito na hora.</h1>
+    <p class="hand">pão brioche, hambúrguer gourmet e maionese da casa — do nosso fogão pra sua mesa.</p>
+    <p id="shopInfo" class="note"></p>
+  </section>
+
+  <div class="search"><input id="search" type="search" placeholder="Buscar no cardápio… (ex.: bacon, açaí, coca)"></div>
+  <nav class="cats" id="cats"></nav>
+  <section class="grid" id="menu"></section>
+</main>
+
+<button class="cart" id="cartBtn2" type="button">Ver sacola (<span id="cartCount2">0</span>)</button>
+
+<aside class="drawer" id="drawer" aria-label="Sacola e checkout">
+  <h2>Sua sacola</h2>
+  <div id="cartItems"></div>
+  <div class="total"><span>Total</span><span id="cartTotal">R$ 0,00</span></div>
+
+  <h3>Entrega ou retirada?</h3>
+  <label><input type="radio" name="dtype" value="delivery" checked style="width:auto"> Entrega</label>
+  <label><input type="radio" name="dtype" value="pickup" style="width:auto"> Retirada no balcão</label>
+  <div id="deliveryBox">
+    <button class="ghost small" id="geoBtn" type="button">Usar minha localização</button>
+    <span id="feeInfo" class="note"></span>
+    <label>Endereço de entrega</label>
+    <input id="fStreet" placeholder="Rua e número">
+    <input id="fNeighbourhood" placeholder="Bairro" style="margin-top:6px">
+    <input id="fCity" placeholder="Cidade" value="Guaramirim" style="margin-top:6px">
+  </div>
+
+  <h3>Seus dados</h3>
+  <div id="customerBox"></div>
+  <label>Nome</label><input id="fName">
+  <label>Celular (WhatsApp)</label><input id="fPhone" placeholder="(47) 9 8849-3651">
+  <div id="loginBox">
+    <label>Senha (para criar sua conta e salvar o endereço)</label>
+    <input id="fPass" type="password" placeholder="mín. 4 dígitos">
+    <p class="note">Se já tem conta, use sua senha para entrar. Se é a primeira vez, criamos sua conta com esses dados.</p>
+  </div>
+
+  <h3>Pagamento</h3>
+  <label><input type="radio" name="pay" value="pix" checked style="width:auto"> Pix <span id="pixInfo" class="note"></span></label>
+  <label><input type="radio" name="pay" value="cash" style="width:auto"> Dinheiro (com troco)</label>
+  <div id="cashBox" class="hidden">
+    <label>Você vai pagar com quanto?</label>
+    <input id="fCash" type="number" min="0" step="0.01" placeholder="Ex.: 200">
+    <p id="changeInfo" class="note"></p>
+  </div>
+  <label><input type="radio" name="pay" value="card" style="width:auto"> Cartão na maquininha (na entrega/retirada)</label>
+
+  <label>Observação do pedido</label>
+  <textarea id="fNotes" rows="2" placeholder="Ex.: sem cebola, ponto da carne…"></textarea>
+
+  <p style="margin-top:14px"><button id="placeOrder" type="button" style="width:100%">Finalizar pedido</button></p>
+  <p id="orderMsg" class="note"></p>
+  <p><button class="ghost" id="closeDrawer" type="button">Fechar</button></p>
+
+  <hr>
+  <h3>Meus pedidos</h3>
+  <div id="myOrders"><p class="note">Faça login para ver seus pedidos.</p></div>
+</aside>
+
+<footer>
+  <div class="wrap">
+    <p class="hand">obrigado pela preferência!</p>
+    <p id="footInfo"></p>
+    <p><a href="/admin">Área do dono (administrador)</a></p>
+  </div>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>
