@@ -19,7 +19,9 @@ const CAT_IMG = {
 };
 const ACAI_IMG = 'https://images.unsplash.com/photo-1590301157890-4810ed352733?w=800&q=80&auto=format&fit=crop';
 function imgFor(p) {
-  if (p.image_key && /^https?:\/\//i.test(p.image_key)) return p.image_key;
+  // Foto do produto: URL (https://…) ou data URL (data:image/…) do upload do
+  // aparelho, salva no banco. Qualquer outra coisa cai para a foto da categoria.
+  if (p.image_key && /^(https?:\/\/|data:image\/(jpeg|png|webp);base64,)/i.test(p.image_key)) return p.image_key;
   if (p.category === 'Pastéis & Açaí' && /açaí|cupuaçu|sorvete/i.test(p.name)) return ACAI_IMG;
   return CAT_IMG[p.category] || CAT_IMG['Hambúrgueres'];
 }
@@ -84,24 +86,45 @@ function render() {
 }
 
 window.addToCart = (id) => { cart[id] = (cart[id] || 0) + 1; renderCart(); };
+window.chgQty = (id, d) => { cart[id] = (cart[id] || 0) + d; if (cart[id] <= 0) delete cart[id]; renderCart(); };
+window.rmCart = (id) => { delete cart[id]; renderCart(); };
+function cartSubtotal() {
+  return Object.entries(cart).reduce((a, [id, q]) => a + store.products.find((x) => x.id === Number(id)).price_cents * q, 0);
+}
 function renderCart() {
   const n = Object.values(cart).reduce((a, b) => a + b, 0);
   $('cartCount').textContent = n;
-  let total = 0;
+  const subtotal = cartSubtotal();
   $('cartItems').innerHTML = Object.entries(cart).map(([id, qty]) => {
     const p = store.products.find((x) => x.id === Number(id));
-    total += p.price_cents * qty;
-    return `<div class="line"><span>${qty}x ${p.name}</span><span>${BRL(p.price_cents * qty)} <button class="ghost small" type="button" onclick="rmCart(${id})">−</button></span></div>`;
-  }).join('') || '<p class="note">Sacola vazia.</p>';
-  $('cartTotal').textContent = BRL(total + (fee || 0));
+    return `<div class="cart-line">
+      <img class="cart-thumb" src="${imgFor(p)}" alt="" loading="lazy" onerror="this.style.display='none'">
+      <div class="cart-info"><b>${p.name}</b><span class="note">${BRL(p.price_cents)} cada</span></div>
+      <div class="qty">
+        <button type="button" class="ghost small" onclick="chgQty(${id},-1)" aria-label="Diminuir quantidade">−</button>
+        <span>${qty}</span>
+        <button type="button" class="ghost small" onclick="chgQty(${id},1)" aria-label="Aumentar quantidade">+</button>
+      </div>
+      <span class="cart-line-total">${BRL(p.price_cents * qty)}</span>
+      <button type="button" class="ghost small cart-remove" onclick="rmCart(${id})" aria-label="Remover ${p.name}">✕</button>
+    </div>`;
+  }).join('') || '<p class="note">Sacola vazia — escolha um lanche no cardápio.</p>';
+  const dtype = document.querySelector('input[name="dtype"]:checked')?.value;
+  $('cartSubtotal').textContent = BRL(subtotal);
+  $('cartFee').textContent = dtype === 'pickup' ? 'Retirada — sem taxa' : fee === null ? 'a combinar no WhatsApp' : BRL(fee);
+  $('cartTotal').textContent = BRL(subtotal + (fee || 0));
+  $('cartTotalFoot').textContent = BRL(subtotal + (fee || 0));
   updateChange();
 }
-window.rmCart = (id) => { cart[id]--; if (cart[id] <= 0) delete cart[id]; renderCart(); };
 
 $('search').oninput = render;
-const openDrawer = () => $('drawer').classList.add('open');
+const openDrawer = () => { $('accountDrawer').classList.remove('open'); $('drawer').classList.add('open'); };
 const closeDrawer = () => $('drawer').classList.remove('open');
-$('cartBtn').onclick = openDrawer; $('closeDrawer').onclick = closeDrawer;
+const openAccount = () => { $('drawer').classList.remove('open'); $('accountDrawer').classList.add('open'); };
+const closeAccount = () => $('accountDrawer').classList.remove('open');
+$('cartBtn').onclick = openDrawer; $('closeDrawer').onclick = closeDrawer; $('closeAccount').onclick = closeAccount;
+$('guestLoginLink').onclick = openAccount;
+$('guestSwitch').onclick = openAccount;
 
 document.querySelectorAll('input[name="dtype"]').forEach((r) => (r.onchange = () => {
   $('deliveryBox').style.display = r.value === 'delivery' ? '' : 'none';
@@ -153,36 +176,63 @@ async function refreshMe() {
   const { customer: c } = await api('/api/auth/me');
   customer = c;
   if (c) {
-    $('accountBtn').textContent = `Olá, ${c.name.split(' ')[0]} (sair)`;
+    $('accountBtn').textContent = `Olá, ${c.name.split(' ')[0]}`;
     $('fName').value = c.name; $('fPhone').value = c.phone;
     $('fStreet').value = c.street || ''; $('fNumber').value = c.number || ''; $('fNeighbourhood').value = c.neighbourhood || ''; $('fCity').value = c.city || 'Guaramirim';
-    $('loginBox').classList.add('hidden');
-    document.getElementById('loginForm')?.classList.add('hidden');
+    $('guestLogged').classList.remove('hidden');
+    $('guestForm').classList.add('hidden');
+    $('guestName').textContent = c.name; $('guestPhone').textContent = c.phone;
+    $('authOut').classList.add('hidden');
+    $('authIn').classList.remove('hidden');
+    $('authHello').textContent = `Olá, ${c.name}!`;
+    $('authData').textContent = `${c.phone} — ${[c.street, c.number, c.neighbourhood, c.city].filter(Boolean).join(', ') || 'sem endereço salvo'}`;
     if (c.lat) { coords = { lat: c.lat, lng: c.lng }; const est = await api('/api/estimate-delivery', { method: 'POST', body: JSON.stringify(coords) }); applyFee(est); }
     const { orders } = await api('/api/my-orders');
     $('myOrders').innerHTML = orders.map((o) => `<div class="line"><span>#${o.id} — ${o.status} — ${BRL(o.total_cents)}</span><span>${new Date(o.created_at).toLocaleDateString('pt-BR')}</span></div>`).join('') || '<p class="note">Nenhum pedido ainda.</p>';
   } else {
     $('accountBtn').textContent = 'Entrar';
-    $('loginBox').classList.remove('hidden');
-    document.getElementById('loginForm')?.classList.remove('hidden');
+    $('guestLogged').classList.add('hidden');
+    $('guestForm').classList.remove('hidden');
+    $('authOut').classList.remove('hidden');
+    $('authIn').classList.add('hidden');
+    $('myOrders').innerHTML = '<p class="note">Faça login para ver seus pedidos.</p>';
   }
+  renderCart();
 }
-$('accountBtn').onclick = async () => {
-  if (customer) { await api('/api/auth/logout', { method: 'POST' }); customer = null; refreshMe(); return; }
-  openDrawer();
-  $('loginBox').classList.remove('hidden');
-  document.getElementById('lPhone')?.focus();
-  document.getElementById('loginForm')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-};
-$('loginBtn').onclick = async () => {
-  const phone = $('lPhone').value, pass = $('lPass').value;
-  if (!phone || !pass) { $('loginMsg').textContent = 'Informe o celular e a senha.'; return; }
+// "Entrar" abre a gaveta da conta — nunca desloga direto: o botão Sair fica
+// dentro de "Minha conta", para ninguém sair sem querer.
+$('accountBtn').onclick = openAccount;
+function showAuthTab(which) {
+  $('tabLogin').classList.toggle('active', which === 'login');
+  $('tabRegister').classList.toggle('active', which === 'register');
+  $('paneLogin').classList.toggle('hidden', which !== 'login');
+  $('paneRegister').classList.toggle('hidden', which !== 'register');
+}
+$('tabLogin').onclick = () => showAuthTab('login');
+$('tabRegister').onclick = () => showAuthTab('register');
+$('aLoginBtn').onclick = async () => {
+  const phone = $('aPhone').value, pass = $('aPass').value;
+  if (!phone || !pass) { $('aLoginMsg').textContent = 'Informe o celular e a senha.'; return; }
   try {
     await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ phone, password: pass }) });
-    $('loginMsg').textContent = '';
+    $('aLoginMsg').textContent = '';
     await refreshMe();
-  } catch (e) { $('loginMsg').textContent = e.message; }
+    closeAccount();
+  } catch (e) { $('aLoginMsg').textContent = e.message; }
 };
+$('aRegisterBtn').onclick = async () => {
+  try {
+    await api('/api/auth/register', { method: 'POST', body: JSON.stringify({
+      name: $('rName').value, phone: $('rPhone').value, password: $('rPass').value,
+      street: $('rStreet').value, number: $('rNumber').value, neighbourhood: $('rNeighbourhood').value, city: $('rCity').value,
+      lat: coords?.lat, lng: coords?.lng,
+    }) });
+    $('aRegisterMsg').textContent = '';
+    await refreshMe();
+    closeAccount();
+  } catch (e) { $('aRegisterMsg').textContent = e.message; }
+};
+$('aLogoutBtn').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); customer = null; await refreshMe(); };
 
 $('placeOrder').onclick = async () => {
   try {
