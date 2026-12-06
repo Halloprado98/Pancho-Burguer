@@ -52,7 +52,13 @@
       <h3 id="pFormTitle">Adicionar produto</h3>
       <div class="two">
         <div><label>Nome</label><input id="pName"><label>Descrição / ingredientes</label><input id="pDesc"><label>Categoria</label><input id="pCat" list="catsList"><datalist id="catsList"></datalist></div>
-        <div><label>Preço (R$)</label><input id="pPrice" type="number" step="0.01" min="0"><label>Foto (URL da imagem — deixe em branco para usar a foto da categoria)</label><input id="pImg" placeholder="https://…">
+        <div><label>Preço (R$)</label><input id="pPrice" type="number" step="0.01" min="0">
+        <label>Foto do produto — do aparelho</label>
+        <input id="pImgFile" type="file" accept="image/jpeg,image/png,image/webp">
+        <p class="note">Escolha uma foto do aparelho (JPG, PNG ou WebP). Ela é reduzida para até 800 px e salva no banco — funciona no plano gratuito e não some quando o site reinicia.</p>
+        <img id="pImgPreview" alt="Pré-visualização da foto do produto" class="hidden" style="width:100%;max-width:280px;height:160px;object-fit:cover;border-radius:10px;border:1px solid var(--line)">
+        <label>ou foto por URL (opcional)</label><input id="pImg" placeholder="https://…">
+        <p class="note">Se preencher a URL, ela vale no lugar da foto do aparelho. Deixe em branco para usar a foto da categoria.</p>
         <label><input type="checkbox" id="pFrom" style="width:auto"> Preço "a partir de"</label><label><input type="checkbox" id="pActive" checked style="width:auto"> Ativo no cardápio</label>
         <p style="margin-top:12px"><button id="pSave" type="button">Salvar produto</button>
         <button id="pCancel" type="button" class="ghost">Cancelar / Novo produto</button></p>
