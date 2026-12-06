@@ -16,7 +16,7 @@ if (!process.env.ADMIN_PASSWORD) {
 }
 
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '5mb' })); // 5 MB: fotos de produto vão como data URL (reduzidas no navegador) e ficam salvas no banco, que persiste no plano gratuito — o disco do Render Free não persiste.
 app.use(express.urlencoded({ extended: true }));
 // Sessões guardadas no Postgres (tabela "sessions"), não na memória:
 // o plano gratuito do Render dorme e reinicia o serviço, e o MemoryStore
@@ -505,6 +505,11 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
   const { id, name, description, price_cents, category, price_from, active, image_key } = req.body || {};
   if (!name || price_cents === undefined || !category) return res.status(400).json({ error: 'Informe nome, preço e categoria.' });
   const img = (image_key || '').trim() || null;
+  // Foto pode ser URL (https://…) ou data URL (data:image/…) vinda do upload
+  // do aparelho, reduzida no navegador e salva no banco. Qualquer outro
+  // valor é ignorado para não quebrar o cardápio.
+  if (img && !/^https?:\/\//i.test(img) && !/^data:image\/(jpeg|png|webp);base64,/i.test(img)) return res.status(400).json({ error: 'Foto inválida — use o upload do aparelho ou uma URL de imagem (https://…).' });
+  if (img && img.length > 400000) return res.status(400).json({ error: 'Foto muito grande — escolha uma foto menor (o navegador reduz para até 800 px).' });
   if (id) {
     const { rows } = await pool.query('UPDATE products SET name=$2, description=$3, price_cents=$4, category=$5, price_from=$6, active=$7, image_key=$8 WHERE id=$1 RETURNING *', [id, name, description || '', price_cents, category, !!price_from, active !== false, img]);
     if (!rows.length) return res.status(404).json({ error: 'Produto não encontrado.' });
