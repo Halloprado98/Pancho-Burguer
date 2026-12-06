@@ -2,6 +2,27 @@
 const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 let store = null, cart = {}, cat = 'Todos', coords = null, fee = null, customer = null;
 
+// Ordem fixa das categorias no "Todos": hambúrgueres primeiro, drinks por último.
+const CAT_ORDER = ['Hambúrgueres', 'Combos', 'Dogs', 'Porções', 'Pastéis & Açaí', 'Bebidas', 'Cervejas', 'Drinks'];
+
+// Fotos ilustrativas por categoria (Unsplash, URLs públicas estáveis, verificadas).
+// NÃO são as fotos reais da Pancho — as fotos reais chegam quando o dono enviar.
+const CAT_IMG = {
+  'Hambúrgueres': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=800&q=80&auto=format&fit=crop',
+  'Combos': 'https://images.unsplash.com/photo-1571091718767-18b5b1457add?w=800&q=80&auto=format&fit=crop',
+  'Dogs': 'https://images.unsplash.com/photo-1600555379765-f82335a7b1b0?w=800&q=80&auto=format&fit=crop',
+  'Porções': 'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?w=800&q=80&auto=format&fit=crop',
+  'Bebidas': 'https://images.unsplash.com/photo-1554866585-cd94860890b7?w=800&q=80&auto=format&fit=crop',
+  'Cervejas': 'https://images.unsplash.com/photo-1608270586620-248524c67de9?w=800&q=80&auto=format&fit=crop',
+  'Drinks': 'https://images.unsplash.com/photo-1551538827-9c037cb4f32a?w=800&q=80&auto=format&fit=crop',
+  'Pastéis & Açaí': 'https://images.unsplash.com/photo-1601050690597-df0568f70950?w=800&q=80&auto=format&fit=crop',
+};
+const ACAI_IMG = 'https://images.unsplash.com/photo-1590301157890-4810ed352733?w=800&q=80&auto=format&fit=crop';
+function imgFor(p) {
+  if (p.category === 'Pastéis & Açaí' && /açaí|cupuaçu|sorvete/i.test(p.name)) return ACAI_IMG;
+  return CAT_IMG[p.category] || CAT_IMG['Hambúrgueres'];
+}
+
 const $ = (id) => document.getElementById(id);
 const theme = localStorage.getItem('pancho_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 document.documentElement.setAttribute('data-theme', theme);
@@ -23,29 +44,48 @@ async function load() {
   $('shopInfo').textContent = `${store.address} — ${store.hours} — WhatsApp (47) 98849-3651`;
   $('footInfo').textContent = `${store.address} — ${store.hours}`;
   $('pixInfo').textContent = store.pix_key ? `(chave Pix: ${store.pix_key} — ${store.pix_name})` : '(a chave Pix é combinada no WhatsApp)';
-  const cats = ['Todos', ...new Set(store.products.map((p) => p.category))];
+  const present = CAT_ORDER.filter((c) => store.products.some((p) => p.category === c));
+  const cats = ['Todos', ...present];
   $('cats').innerHTML = cats.map((c) => `<button type="button" data-cat="${c}" class="${c === cat ? 'active' : ''}">${c}</button>`).join('');
   document.querySelectorAll('#cats button').forEach((b) => (b.onclick = () => { cat = b.dataset.cat; render(); }));
   render();
   refreshMe();
 }
 
+function cardHtml(p) {
+  return `
+    <article class="card">
+      <img class="card-img" src="${imgFor(p)}" alt="${p.name}" loading="lazy" onerror="this.style.display='none'">
+      <div class="card-body">
+        <h3>${p.name}</h3>
+        <p class="desc">${p.description}</p>
+        <div class="row"><span class="price">${p.price_from ? 'a partir de ' : ''}${BRL(p.price_cents)}</span>
+        <button type="button" onclick="addToCart(${p.id})">Adicionar</button></div>
+      </div>
+    </article>`;
+}
+
 function render() {
   const q = ($('search').value || '').toLowerCase();
-  const list = store.products.filter((p) => (cat === 'Todos' || p.category === cat) && (p.name + ' ' + p.description).toLowerCase().includes(q));
-  $('menu').innerHTML = list.map((p) => `
-    <article class="card">
-      <h3>${p.name}</h3>
-      <p>${p.description}</p>
-      <div class="row"><span class="price">${p.price_from ? 'a partir de ' : ''}${BRL(p.price_cents)}</span>
-      <button type="button" onclick="addToCart(${p.id})">Adicionar</button></div>
-    </article>`).join('') || '<p class="note">Nada encontrado nessa busca.</p>';
+  const match = (p) => (p.name + ' ' + p.description).toLowerCase().includes(q);
+  let html = '';
+  if (cat === 'Todos') {
+    for (const c of CAT_ORDER) {
+      const list = store.products.filter((p) => p.category === c && match(p));
+      if (!list.length) continue;
+      html += `<h2 class="cat-title">${c}</h2><div class="grid">${list.map(cardHtml).join('')}</div>`;
+    }
+  } else {
+    const list = store.products.filter((p) => p.category === cat && match(p));
+    html = list.length ? `<div class="grid">${list.map(cardHtml).join('')}</div>` : '';
+  }
+  $('menu').innerHTML = html || '<p class="note">Nada encontrado nessa busca.</p>';
 }
 
 window.addToCart = (id) => { cart[id] = (cart[id] || 0) + 1; renderCart(); };
 function renderCart() {
   const n = Object.values(cart).reduce((a, b) => a + b, 0);
-  $('cartCount').textContent = n; $('cartCount2').textContent = n;
+  $('cartCount').textContent = n;
   let total = 0;
   $('cartItems').innerHTML = Object.entries(cart).map(([id, qty]) => {
     const p = store.products.find((x) => x.id === Number(id));
@@ -60,7 +100,7 @@ window.rmCart = (id) => { cart[id]--; if (cart[id] <= 0) delete cart[id]; render
 $('search').oninput = render;
 const openDrawer = () => $('drawer').classList.add('open');
 const closeDrawer = () => $('drawer').classList.remove('open');
-$('cartBtn').onclick = openDrawer; $('cartBtn2').onclick = openDrawer; $('closeDrawer').onclick = closeDrawer;
+$('cartBtn').onclick = openDrawer; $('closeDrawer').onclick = closeDrawer;
 
 document.querySelectorAll('input[name="dtype"]').forEach((r) => (r.onchange = () => {
   $('deliveryBox').style.display = r.value === 'delivery' ? '' : 'none';
