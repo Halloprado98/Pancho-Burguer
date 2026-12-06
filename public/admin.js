@@ -1,7 +1,7 @@
 // Pancho — painel do dono
 const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const $ = (id) => document.getElementById(id);
-let data = null, stage = 'open', counterCart = {}, counterCustomer = null, counterCat = 'Todos', zonesDirty = false;
+let data = null, stage = 'open', counterCart = {}, counterCustomer = null, counterCat = 'Todos', zonesDirty = false, productDirty = false, selMonth = '';
 
 const theme = localStorage.getItem('pancho_theme') || 'light';
 document.documentElement.setAttribute('data-theme', theme);
@@ -34,8 +34,10 @@ document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => {
 }));
 
 async function load(quiet) {
-  data = await api('/api/admin/data');
-  renderOrders(); renderFinance(); renderMenu();
+  data = await api('/api/admin/data' + (selMonth ? '?month=' + encodeURIComponent(selMonth) : ''));
+  renderOrders(); renderFinance();
+  // Não redesenha o cardápio enquanto o dono está editando um produto.
+  if (!productDirty) renderMenu();
   // Não redesenha as faixas enquanto o dono está editando: o refresh
   // automático de 15 s apagava a taxa digitada antes de salvar.
   if (!zonesDirty) renderZones();
@@ -74,17 +76,30 @@ window.setStatus = async (id, s) => { try { await api(`/api/admin/orders/${id}/s
 window.confirmPix = async (id) => { await api(`/api/admin/orders/${id}/confirm-pix`, { method: 'POST' }); load(); };
 window.markPrinted = async (id) => { try { await api(`/api/admin/orders/${id}/mark-printed`, { method: 'POST' }); } catch (e) {} };
 
+$('finMonth').onchange = () => { selMonth = $('finMonth').value; load(); };
 function renderFinance() {
   const f = data.finance;
+  // O seletor de mês mostra os meses que têm pedidos; a virada do mês só
+  // muda o mês exibido — o histórico fica todo salvo no banco.
+  if (!$('finMonth').value) $('finMonth').value = f.month_key;
+  selMonth = $('finMonth').value;
+  $('finMonth').min = f.months.length ? f.months[f.months.length - 1] : f.month_key;
   $('finance').innerHTML = `
     <div class="stat">Faturamento hoje<b>${BRL(f.today_cents)}</b></div>
-    <div class="stat">Faturamento no mês<b>${BRL(f.month_cents)}</b></div>
-    <div class="stat">Ticket médio<b>${BRL(f.avg_ticket_cents)}</b></div>
-    <div class="stat">Pedidos (não cancelados)<b>${f.total_orders}</b></div>`;
+    <div class="stat">Faturamento em ${f.month_label}<b>${BRL(f.month_cents)}</b></div>
+    <div class="stat">Ticket médio (${f.month_label})<b>${BRL(f.avg_ticket_cents)}</b></div>
+    <div class="stat">Pedidos em ${f.month_label}<b>${f.month_orders}</b></div>
+    <div class="stat">Pedidos no total (não cancelados)<b>${f.total_orders}</b></div>`;
   $('best').innerHTML = f.best_sellers.map((b) => `<div class="line"><span>${b.name}</span><span>${b.qty} vendidos</span></div>`).join('') || '<p class="note">Sem vendas ainda.</p>';
   $('byPay').innerHTML = Object.entries(f.by_payment).map(([k, v]) => `<div class="line"><span>${k === 'pix' ? 'Pix' : k === 'cash' ? 'Dinheiro' : 'Cartão na maquininha'}</span><span>${BRL(v)}</span></div>`).join('') || '<p class="note">Sem vendas ainda.</p>';
 }
 
+function resetProductForm() {
+  $('pId').value = ''; $('pName').value = ''; $('pDesc').value = ''; $('pCat').value = '';
+  $('pPrice').value = ''; $('pImg').value = ''; $('pFrom').checked = false; $('pActive').checked = true;
+  $('pFormTitle').textContent = 'Adicionar produto';
+  productDirty = false;
+}
 function renderMenu() {
   $('catsList').innerHTML = [...new Set(data.products.map((p) => p.category))].map((c) => `<option value="${c}">`).join('');
   $('menuList').innerHTML = data.products.map((p) => `
@@ -94,20 +109,41 @@ function renderMenu() {
 }
 window.editProduct = (id) => {
   const p = data.products.find((x) => x.id === id);
+  if (!p) { $('pMsg').textContent = 'Produto não encontrado — recarregue a página.'; return; }
   $('pId').value = p.id; $('pName').value = p.name; $('pDesc').value = p.description; $('pCat').value = p.category;
-  $('pPrice').value = (p.price_cents / 100).toFixed(2); $('pFrom').checked = p.price_from; $('pActive').checked = p.active;
-  window.scrollTo(0, 0);
+  $('pPrice').value = (p.price_cents / 100).toFixed(2); $('pImg').value = p.image_key || '';
+  $('pFrom').checked = p.price_from; $('pActive').checked = p.active;
+  $('pFormTitle').textContent = 'Editar produto: ' + p.name;
+  $('pMsg').textContent = 'Editando "' + p.name + '" — altere o que quiser e clique em "Salvar produto". Para voltar a adicionar um produto novo, clique em "Cancelar / Novo produto".';
+  productDirty = true;
+  document.getElementById('tab-menu').scrollIntoView();
 };
-window.delProduct = async (id) => { if (confirm('Remover este produto do cardápio?')) { await api(`/api/admin/products/${id}`, { method: 'DELETE' }); load(); } };
+window.delProduct = async (id) => {
+  const p = data.products.find((x) => x.id === id);
+  if (!confirm(`Remover "${p ? p.name : 'este produto'}" do cardápio?`)) return;
+  try {
+    await api(`/api/admin/products/${id}`, { method: 'DELETE' });
+    $('pMsg').textContent = 'Produto removido do cardápio.';
+    if (Number($('pId').value) === id) resetProductForm();
+    load();
+  } catch (e) { $('pMsg').textContent = 'Não consegui remover: ' + e.message; }
+};
 $('pSave').onclick = async () => {
-  await api('/api/admin/products', { method: 'POST', body: JSON.stringify({
-    id: $('pId').value ? Number($('pId').value) : undefined, name: $('pName').value, description: $('pDesc').value,
-    category: $('pCat').value, price_cents: Math.round(Number($('pPrice').value) * 100),
-    price_from: $('pFrom').checked, active: $('pActive').checked,
-  }) });
-  $('pId').value = ''; $('pName').value = ''; $('pDesc').value = ''; $('pPrice').value = '';
-  load();
+  try {
+    const r = await api('/api/admin/products', { method: 'POST', body: JSON.stringify({
+      id: $('pId').value ? Number($('pId').value) : undefined, name: $('pName').value, description: $('pDesc').value,
+      category: $('pCat').value, price_cents: Math.round(Number($('pPrice').value) * 100),
+      price_from: $('pFrom').checked, active: $('pActive').checked, image_key: $('pImg').value,
+    }) });
+    $('pMsg').textContent = `Produto "${r.product.name}" salvo.`;
+    resetProductForm();
+    load();
+  } catch (e) { $('pMsg').textContent = 'Não consegui salvar: ' + e.message; }
 };
+$('pCancel').onclick = () => { resetProductForm(); $('pMsg').textContent = 'Formulário limpo — pronto para adicionar um produto novo.'; };
+// Qualquer digitação no formulário do produto impede o refresh de 15 s de
+// redesenhar a lista e atrapalhar a edição.
+['pName', 'pDesc', 'pCat', 'pPrice', 'pImg'].forEach((id) => $(id).addEventListener('input', () => { productDirty = true; }));
 
 function renderZones() {
   $('zoneList').innerHTML = data.zones.map((z, i) => `
@@ -222,8 +258,14 @@ $('cCreate').onclick = async () => {
       cash_amount_cents: $('cPay').value === 'cash' ? Math.round(Number($('cCash').value || 0) * 100) : null,
       manual_fee_cents: $('cManualFee').value ? Math.round(Number($('cManualFee').value) * 100) : null,
     }) });
-    counterCart = {}; counterCustomer = null; renderCounterItems();
-    $('cMsg').textContent = `Pedido #${r.order_id} registrado — total ${BRL(r.total_cents)}.`;
+    counterCart = {}; counterCustomer = null;
+    $('cSearch').value = ''; $('cResults').innerHTML = '';
+    $('cName').value = ''; $('cPhone').value = ''; $('cAddress').value = '';
+    $('cCash').value = ''; $('cManualFee').value = '';
+    $('cPay').value = 'pix'; $('cCashBox').classList.add('hidden');
+    counterCat = 'Todos';
+    renderCounterItems(); renderCounterCats();
+    $('cMsg').textContent = `Pedido #${r.order_id} registrado — total ${BRL(r.total_cents)}. Formulário limpo para o próximo pedido.`;
     load();
   } catch (e) { $('cMsg').textContent = e.message; }
 };
