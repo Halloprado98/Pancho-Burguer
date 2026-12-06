@@ -42,13 +42,17 @@
 </main>
 
 <aside class="drawer" id="drawer" aria-label="Sacola e checkout">
-  <h2>Sua sacola</h2>
+  <div class="drawer-head"><h2>Sua sacola</h2><button class="ghost small close-x" id="closeDrawer" type="button" aria-label="Fechar sacola">✕</button></div>
   <div id="cartItems"></div>
-  <div class="total"><span>Total</span><span id="cartTotal">R$ 0,00</span></div>
+  <div class="summary">
+    <div class="line"><span>Subtotal</span><span id="cartSubtotal">R$ 0,00</span></div>
+    <div class="line"><span>Taxa de entrega</span><span id="cartFee">—</span></div>
+    <div class="line total-line"><span>Total</span><span id="cartTotal">R$ 0,00</span></div>
+  </div>
 
   <h3>Entrega ou retirada?</h3>
-  <label><input type="radio" name="dtype" value="delivery" checked style="width:auto"> Entrega</label>
-  <label><input type="radio" name="dtype" value="pickup" style="width:auto"> Retirada no balcão</label>
+  <label class="radio"><input type="radio" name="dtype" value="delivery" checked> Entrega</label>
+  <label class="radio"><input type="radio" name="dtype" value="pickup"> Retirada no balcão</label>
   <div id="deliveryBox">
     <button class="ghost small" id="geoBtn" type="button">Usar minha localização</button>
     <span id="feeInfo" class="note"></span>
@@ -60,42 +64,73 @@
   </div>
 
   <h3>Seus dados</h3>
-  <div id="loginForm">
-    <p class="note">Já tem conta? Entre com seu celular e sua senha — seus dados ficam salvos.</p>
-    <label>Celular cadastrado</label><input id="lPhone" placeholder="(47) 9 8888-8888">
-    <label>Senha</label><input id="lPass" type="password" placeholder="Sua senha">
-    <p style="margin-top:10px"><button id="loginBtn" type="button" class="ghost">Entrar com minha conta</button></p>
-    <p id="loginMsg" class="note"></p>
+  <div id="guestLogged" class="hidden">
+    <p>Pedido como <b id="guestName"></b> (<span id="guestPhone"></span>).</p>
+    <p><button id="guestSwitch" type="button" class="ghost small">Trocar de conta</button></p>
   </div>
-  <div id="customerBox"></div>
-  <label>Nome</label><input id="fName">
-  <label>Celular (WhatsApp)</label><input id="fPhone" placeholder="(47) 9 8849-3651">
-  <div id="loginBox">
-    <label>Senha (para criar sua conta e salvar o endereço)</label>
-    <input id="fPass" type="password" placeholder="mín. 4 dígitos">
-    <p class="note">Se já tem conta, use sua senha para entrar. Se é a primeira vez, criamos sua conta com esses dados.</p>
+  <div id="guestForm">
+    <label>Nome</label><input id="fName" autocomplete="name">
+    <label>Celular (WhatsApp)</label><input id="fPhone" placeholder="(47) 9 8849-3651" autocomplete="tel">
+    <label>Senha</label><input id="fPass" type="password" placeholder="mín. 4 dígitos" autocomplete="current-password">
+    <p class="note">Se já tem conta, digite sua senha — entramos com ela. Se é a primeira vez, criamos sua conta com esses dados e o endereço fica salvo.</p>
+    <p><button id="guestLoginLink" type="button" class="ghost small">Já tenho conta — Entrar</button></p>
   </div>
 
   <h3>Pagamento</h3>
-  <label><input type="radio" name="pay" value="pix" checked style="width:auto"> Pix <span id="pixInfo" class="note"></span></label>
-  <label><input type="radio" name="pay" value="cash" style="width:auto"> Dinheiro (com troco)</label>
+  <label class="radio"><input type="radio" name="pay" value="pix" checked> Pix <span id="pixInfo" class="note"></span></label>
+  <label class="radio"><input type="radio" name="pay" value="cash"> Dinheiro (com troco)</label>
   <div id="cashBox" class="hidden">
     <label>Você vai pagar com quanto?</label>
     <input id="fCash" type="number" min="0" step="0.01" placeholder="Ex.: 200">
     <p id="changeInfo" class="note"></p>
   </div>
-  <label><input type="radio" name="pay" value="card" style="width:auto"> Cartão na maquininha (na entrega/retirada)</label>
+  <label class="radio"><input type="radio" name="pay" value="card"> Cartão na maquininha (na entrega/retirada)</label>
 
   <label>Observação do pedido</label>
   <textarea id="fNotes" rows="2" placeholder="Ex.: sem cebola, ponto da carne…"></textarea>
 
-  <p style="margin-top:14px"><button id="placeOrder" type="button" style="width:100%">Finalizar pedido</button></p>
-  <p id="orderMsg" class="note"></p>
-  <p><button class="ghost" id="closeDrawer" type="button">Fechar</button></p>
+  <div class="drawer-foot">
+    <div class="line total-line"><span>Total do pedido</span><span id="cartTotalFoot">R$ 0,00</span></div>
+    <p><button id="placeOrder" type="button" style="width:100%">Finalizar pedido</button></p>
+    <p id="orderMsg" class="note"></p>
+  </div>
+</aside>
 
-  <hr>
-  <h3>Meus pedidos</h3>
-  <div id="myOrders"><p class="note">Faça login para ver seus pedidos.</p></div>
+<aside class="drawer" id="accountDrawer" aria-label="Minha conta">
+  <div class="drawer-head"><h2>Minha conta</h2><button class="ghost small close-x" id="closeAccount" type="button" aria-label="Fechar minha conta">✕</button></div>
+
+  <div id="authOut">
+    <div class="tabs">
+      <button type="button" id="tabLogin" class="active">Entrar</button>
+      <button type="button" id="tabRegister">Criar minha conta</button>
+    </div>
+    <div id="paneLogin">
+      <label>Celular cadastrado</label><input id="aPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
+      <label>Senha</label><input id="aPass" type="password" placeholder="Sua senha" autocomplete="current-password">
+      <p style="margin-top:12px"><button id="aLoginBtn" type="button" style="width:100%">Entrar com minha conta</button></p>
+      <p id="aLoginMsg" class="note"></p>
+    </div>
+    <div id="paneRegister" class="hidden">
+      <label>Nome</label><input id="rName" autocomplete="name">
+      <label>Celular (WhatsApp)</label><input id="rPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
+      <label>Senha (mín. 4 dígitos)</label><input id="rPass" type="password" autocomplete="new-password">
+      <label>Rua</label><input id="rStreet" autocomplete="street-address">
+      <label>Número</label><input id="rNumber">
+      <label>Bairro</label><input id="rNeighbourhood">
+      <label>Cidade</label><input id="rCity" value="Guaramirim">
+      <p style="margin-top:12px"><button id="aRegisterBtn" type="button" style="width:100%">Criar minha conta</button></p>
+      <p id="aRegisterMsg" class="note"></p>
+      <p class="note">Seus dados ficam salvos e já vêm preenchidos no próximo pedido.</p>
+    </div>
+  </div>
+
+  <div id="authIn" class="hidden">
+    <p id="authHello"></p>
+    <p id="authData" class="note"></p>
+    <h3>Meus pedidos</h3>
+    <div id="myOrders"><p class="note">Nenhum pedido ainda.</p></div>
+    <p style="margin-top:16px"><button id="aLogoutBtn" type="button" class="ghost">Sair da conta</button></p>
+  </div>
 </aside>
 
 <footer>
