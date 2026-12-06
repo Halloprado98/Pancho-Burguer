@@ -103,3 +103,28 @@ public/              index.html + app.js (loja), admin.html + admin.js (painel),
 test/smoke.js        Teste de fumaça (API + fluxo de pedido)
 render.yaml          Blueprint do Render
 ```
+
+## Confirmação automática do Pix — por que ainda é manual
+
+Não dá para confirmar Pix automaticamente só mandando o comprovante para o
+WhatsApp e "aceitando" por lá: o WhatsApp comum não avisa o sistema quando um
+pagamento caiu, e ler o comprovante (imagem/PDF) não prova que o dinheiro
+entrou na conta. Confirmação automática precisa de um **gateway de pagamento
+com webhook**:
+
+- **Opção recomendada: Mercado Pago (Pix).** Criar conta Mercado Pago da
+  Pancho, gerar as credenciais (Access Token) no painel de desenvolvedores e
+  integrar a API de Pix: o sistema cria a cobrança Pix, mostra o QR Code ao
+  cliente, e o Mercado Pago chama um webhook do site quando o pagamento é
+  aprovado — aí o pedido é liberado para preparo sozinho.
+- **Alternativa:** receber o comprovante no pedido (upload) e o dono confirmar
+  em 1 toque — esse fluxo já existe hoje ("Confirmar Pix recebido") e continua
+  sendo o caminho até o gateway ser integrado.
+- **Não fazer:** "ler" o WhatsApp ou o extrato do banco por fora — não há API
+  oficial do WhatsApp comum para isso e não há acesso automático ao banco.
+
+## Sessões
+
+O login do cliente e do dono é guardado no Postgres (tabela `sessions`), não
+na memória do servidor: o plano gratuito do Render dorme e reinicia, e o
+armazenamento em memória perdia todos os logins a cada reinício.
