@@ -17,17 +17,29 @@
 
 <main class="wrap">
   <section class="hero">
-    <h1>Um lanche de verdade, feito na hora.</h1>
-    <p class="hand">pão brioche, hambúrguer gourmet e maionese da casa — do nosso fogão pra sua mesa.</p>
-    <p id="shopInfo" class="note"></p>
+    <img class="hero-img" src="https://images.unsplash.com/photo-1550547660-d9450f859349?w=1600&q=80&auto=format&fit=crop" alt="Lanche artesanal da Pancho" loading="eager" onerror="this.style.display='none'">
+    <div class="hero-text">
+      <h1>Um lanche de verdade, feito na hora.</h1>
+      <p class="hand">pão brioche, hambúrguer gourmet e maionese da casa — do nosso fogão pra sua mesa.</p>
+      <p id="shopInfo" class="note"></p>
+    </div>
   </section>
 
   <div class="search"><input id="search" type="search" placeholder="Buscar no cardápio… (ex.: bacon, açaí, coca)"></div>
   <nav class="cats" id="cats"></nav>
-  <section class="grid" id="menu"></section>
+  <section id="menu" aria-live="polite">
+    <p class="loading-note">Carregando cardápio…</p>
+    <div class="grid skeleton-grid" aria-hidden="true">
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+    </div>
+  </section>
+  <p class="note photo-note">Fotos ilustrativas — as fotos reais dos lanches da Pancho chegam em breve.</p>
 </main>
-
-<button class="cart" id="cartBtn2" type="button">Ver sacola (<span id="cartCount2">0</span>)</button>
 
 <aside class="drawer" id="drawer" aria-label="Sacola e checkout">
   <h2>Sua sacola</h2>
@@ -79,9 +91,27 @@
 </aside>
 
 <footer>
-  <div class="wrap">
+  <div class="wrap foot-grid">
+    <div>
+      <h3>Pancho Artesanal Burguer</h3>
+      <p>Feito à mão, com carinho — Guaramirim/SC.</p>
+      <p><a href="https://wa.me/5547988493651" target="_blank" rel="noopener">WhatsApp (47) 98849-3651</a></p>
+    </div>
+    <div>
+      <h3>Pagamento</h3>
+      <p>Pix, dinheiro com troco e cartão na maquininha (na entrega ou na retirada).</p>
+    </div>
+    <div>
+      <h3>Entrega</h3>
+      <p>Taxa por distância, calculada automaticamente pelo seu endereço ou localização. Sem endereço, a taxa é combinada no WhatsApp.</p>
+    </div>
+    <div>
+      <h3>Endereço e horários</h3>
+      <p id="footInfo"></p>
+    </div>
+  </div>
+  <div class="wrap foot-bottom">
     <p class="hand">obrigado pela preferência!</p>
-    <p id="footInfo"></p>
     <p><a href="/admin">Área do dono (administrador)</a></p>
   </div>
 </footer>
