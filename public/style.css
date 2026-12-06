@@ -49,10 +49,33 @@ label{font-size:.9rem;color:var(--muted);display:block;margin:10px 0 4px}
 .price{font-weight:bold;color:var(--terra);font-size:1.2rem}
 .card .row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto}
 .badge{display:inline-block;background:var(--gold);color:#33261d;border-radius:6px;padding:1px 7px;font-size:.8rem}
-.drawer{position:fixed;right:0;top:0;bottom:0;width:min(420px,94vw);background:var(--card);z-index:40;
-  box-shadow:-4px 0 20px rgba(0,0,0,.25);padding:18px;overflow-y:auto;display:none}
+.drawer{position:fixed;right:0;top:0;bottom:0;width:min(440px,100vw);background:var(--card);z-index:40;
+  box-shadow:-4px 0 20px rgba(0,0,0,.25);padding:0 18px 18px;overflow-y:auto;display:none}
 .drawer.open{display:block}
-.drawer h2{margin-top:0}
+.drawer h2{margin:0;font-size:1.35rem}
+.drawer h3{margin:20px 0 6px;font-size:1.05rem;color:var(--terra)}
+.drawer-head{position:sticky;top:0;z-index:5;background:var(--card);display:flex;align-items:center;justify-content:space-between;padding:16px 0 10px;border-bottom:2px dashed var(--line);margin-bottom:12px}
+.close-x{border-radius:50%;width:34px;height:34px;padding:0;line-height:1;font-size:1rem}
+.drawer-foot{position:sticky;bottom:0;background:var(--card);padding:12px 0 4px;border-top:2px dashed var(--line);margin-top:16px}
+.drawer-foot p{margin:8px 0}
+label.radio{display:flex;align-items:center;gap:8px;margin:8px 0;color:var(--ink)}
+label.radio input{width:auto;margin:0}
+.summary{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:6px 12px;margin:12px 0}
+.summary .line{border-bottom:none;padding:4px 0}
+.total-line{font-size:1.15rem;font-weight:bold}
+.total-line span:last-child{color:var(--terra)}
+.cart-line{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px dashed var(--line)}
+.cart-thumb{width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none;background:var(--line)}
+.cart-info{flex:1;min-width:0}
+.cart-info b{display:block;font-size:.98rem}
+.cart-info .note{font-size:.85rem}
+.qty{display:flex;align-items:center;gap:6px;flex:none}
+.qty button{width:30px;height:30px;padding:0;border-radius:8px;font-size:1rem}
+.qty span{min-width:20px;text-align:center;font-weight:bold}
+.cart-line-total{font-weight:bold;white-space:nowrap}
+.cart-remove{flex:none}
+#accountDrawer .tabs button.active{background:var(--terra);border-color:var(--terra)}
+.auth-card{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0}
 .line{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line)}
 .total{font-size:1.25rem;font-weight:bold;display:flex;justify-content:space-between;margin:12px 0}
 .note{font-size:.9rem;color:var(--muted)}
