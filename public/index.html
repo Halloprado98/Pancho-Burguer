@@ -53,12 +53,20 @@
     <button class="ghost small" id="geoBtn" type="button">Usar minha localização</button>
     <span id="feeInfo" class="note"></span>
     <label>Endereço de entrega</label>
-    <input id="fStreet" placeholder="Rua e número">
+    <input id="fStreet" placeholder="Rua">
+    <input id="fNumber" placeholder="Número" style="margin-top:6px">
     <input id="fNeighbourhood" placeholder="Bairro" style="margin-top:6px">
     <input id="fCity" placeholder="Cidade" value="Guaramirim" style="margin-top:6px">
   </div>
 
   <h3>Seus dados</h3>
+  <div id="loginForm">
+    <p class="note">Já tem conta? Entre com seu celular e sua senha — seus dados ficam salvos.</p>
+    <label>Celular cadastrado</label><input id="lPhone" placeholder="(47) 9 8888-8888">
+    <label>Senha</label><input id="lPass" type="password" placeholder="Sua senha">
+    <p style="margin-top:10px"><button id="loginBtn" type="button" class="ghost">Entrar com minha conta</button></p>
+    <p id="loginMsg" class="note"></p>
+  </div>
   <div id="customerBox"></div>
   <label>Nome</label><input id="fName">
   <label>Celular (WhatsApp)</label><input id="fPhone" placeholder="(47) 9 8849-3651">
