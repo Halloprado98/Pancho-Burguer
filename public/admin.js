@@ -94,9 +94,46 @@ function renderFinance() {
   $('byPay').innerHTML = Object.entries(f.by_payment).map(([k, v]) => `<div class="line"><span>${k === 'pix' ? 'Pix' : k === 'cash' ? 'Dinheiro' : 'Cartão na maquininha'}</span><span>${BRL(v)}</span></div>`).join('') || '<p class="note">Sem vendas ainda.</p>';
 }
 
+function setPhotoPreview(src) {
+  const img = $('pImgPreview');
+  if (src) { img.src = src; img.classList.remove('hidden'); } else { img.removeAttribute('src'); img.classList.add('hidden'); }
+}
+// Upload da foto do aparelho: reduz no navegador (máx. 800 px, JPEG 0.82)
+// e guarda como data URL no campo da foto — é isso que vai para o banco,
+// que persiste no plano gratuito (o disco do Render Free não persiste).
+$('pImgFile').addEventListener('change', () => {
+  const file = $('pImgFile').files && $('pImgFile').files[0];
+  if (!file) return;
+  if (!/image\/(jpeg|png|webp)/i.test(file.type)) { $('pMsg').textContent = 'Escolha uma foto JPG, PNG ou WebP.'; $('pImgFile').value = ''; return; }
+  if (file.size > 8 * 1024 * 1024) { $('pMsg').textContent = 'Foto muito grande — escolha uma foto de até 8 MB.'; $('pImgFile').value = ''; return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const im = new Image();
+    im.onload = () => {
+      const scale = Math.min(1, 800 / Math.max(im.width, im.height));
+      const w = Math.max(1, Math.round(im.width * scale)), h = Math.max(1, Math.round(im.height * scale));
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(im, 0, 0, w, h);
+      const dataUrl = cv.toDataURL('image/jpeg', 0.82);
+      $('pImg').value = dataUrl;
+      setPhotoPreview(dataUrl);
+      productDirty = true;
+      $('pMsg').textContent = 'Foto carregada do aparelho e pronta para salvar — clique em "Salvar produto".';
+    };
+    im.onerror = () => { $('pMsg').textContent = 'Não consegui ler essa foto — tente outra imagem.'; };
+    im.src = reader.result;
+  };
+  reader.onerror = () => { $('pMsg').textContent = 'Não consegui ler essa foto — tente outra imagem.'; };
+  reader.readAsDataURL(file);
+});
+// Se o dono digitar uma URL, mostra a pré-visualização dela também.
+$('pImg').addEventListener('input', () => { const v = $('pImg').value.trim(); setPhotoPreview(/^https?:\/\//i.test(v) || /^data:image\//i.test(v) ? v : ''); });
+
 function resetProductForm() {
   $('pId').value = ''; $('pName').value = ''; $('pDesc').value = ''; $('pCat').value = '';
-  $('pPrice').value = ''; $('pImg').value = ''; $('pFrom').checked = false; $('pActive').checked = true;
+  $('pPrice').value = ''; $('pImg').value = ''; $('pImgFile').value = ''; setPhotoPreview('');
+  $('pFrom').checked = false; $('pActive').checked = true;
   $('pFormTitle').textContent = 'Adicionar produto';
   productDirty = false;
 }
@@ -111,7 +148,7 @@ window.editProduct = (id) => {
   const p = data.products.find((x) => x.id === id);
   if (!p) { $('pMsg').textContent = 'Produto não encontrado — recarregue a página.'; return; }
   $('pId').value = p.id; $('pName').value = p.name; $('pDesc').value = p.description; $('pCat').value = p.category;
-  $('pPrice').value = (p.price_cents / 100).toFixed(2); $('pImg').value = p.image_key || '';
+  $('pPrice').value = (p.price_cents / 100).toFixed(2); $('pImg').value = p.image_key || ''; $('pImgFile').value = ''; setPhotoPreview(p.image_key || '');
   $('pFrom').checked = p.price_from; $('pActive').checked = p.active;
   $('pFormTitle').textContent = 'Editar produto: ' + p.name;
   $('pMsg').textContent = 'Editando "' + p.name + '" — altere o que quiser e clique em "Salvar produto". Para voltar a adicionar um produto novo, clique em "Cancelar / Novo produto".';
