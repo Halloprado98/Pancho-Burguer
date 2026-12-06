@@ -19,6 +19,7 @@ const CAT_IMG = {
 };
 const ACAI_IMG = 'https://images.unsplash.com/photo-1590301157890-4810ed352733?w=800&q=80&auto=format&fit=crop';
 function imgFor(p) {
+  if (p.image_key && /^https?:\/\//i.test(p.image_key)) return p.image_key;
   if (p.category === 'Pastéis & Açaí' && /açaí|cupuaçu|sorvete/i.test(p.name)) return ACAI_IMG;
   return CAT_IMG[p.category] || CAT_IMG['Hambúrgueres'];
 }
@@ -126,18 +127,27 @@ $('geoBtn').onclick = () => {
   }, () => { $('feeInfo').textContent = 'Não consegui sua localização — digite o endereço.'; });
 };
 async function applyFee(est) {
-  if (est.fee_cents === null) { fee = null; $('feeInfo').textContent = 'Taxa de entrega a combinar no WhatsApp.'; }
-  else { fee = est.fee_cents; $('feeInfo').textContent = `Você está a ${est.distance_km} km — taxa ${BRL(fee)}.`; }
+  if (est.fee_cents === null) {
+    fee = null;
+    $('feeInfo').textContent = est.geocode_failed
+      ? 'Não encontrei esse endereço no mapa — confira rua, número e cidade e tente de novo.'
+      : 'Taxa de entrega a combinar no WhatsApp.';
+  } else {
+    fee = est.fee_cents;
+    const zoneTxt = est.zone_label ? ` — faixa ${est.zone_label} km` : '';
+    $('feeInfo').textContent = `Você está a ${est.distance_km} km${zoneTxt} — taxa ${BRL(fee)}.`;
+  }
   renderCart();
 }
 async function estimateFromAddress() {
-  const addr = [$('fStreet').value, $('fNeighbourhood').value, $('fCity').value].filter(Boolean).join(', ');
+  const street = [$('fStreet').value, $('fNumber').value].filter(Boolean).join(' ');
+  const addr = [street, $('fNeighbourhood').value, $('fCity').value || 'Guaramirim'].filter(Boolean).join(', ');
   if (addr.length < 8) return;
   const est = await api('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({ address: addr }) });
   if (est.lat) coords = { lat: est.lat, lng: est.lng };
   applyFee(est);
 }
-['fStreet', 'fNeighbourhood', 'fCity'].forEach((id) => $(id).addEventListener('change', estimateFromAddress));
+['fStreet', 'fNumber', 'fNeighbourhood', 'fCity'].forEach((id) => $(id).addEventListener('change', estimateFromAddress));
 
 async function refreshMe() {
   const { customer: c } = await api('/api/auth/me');
@@ -145,23 +155,33 @@ async function refreshMe() {
   if (c) {
     $('accountBtn').textContent = `Olá, ${c.name.split(' ')[0]} (sair)`;
     $('fName').value = c.name; $('fPhone').value = c.phone;
-    $('fStreet').value = c.street || ''; $('fNeighbourhood').value = c.neighbourhood || ''; $('fCity').value = c.city || 'Guaramirim';
+    $('fStreet').value = c.street || ''; $('fNumber').value = c.number || ''; $('fNeighbourhood').value = c.neighbourhood || ''; $('fCity').value = c.city || 'Guaramirim';
     $('loginBox').classList.add('hidden');
+    document.getElementById('loginForm')?.classList.add('hidden');
     if (c.lat) { coords = { lat: c.lat, lng: c.lng }; const est = await api('/api/estimate-delivery', { method: 'POST', body: JSON.stringify(coords) }); applyFee(est); }
     const { orders } = await api('/api/my-orders');
     $('myOrders').innerHTML = orders.map((o) => `<div class="line"><span>#${o.id} — ${o.status} — ${BRL(o.total_cents)}</span><span>${new Date(o.created_at).toLocaleDateString('pt-BR')}</span></div>`).join('') || '<p class="note">Nenhum pedido ainda.</p>';
   } else {
     $('accountBtn').textContent = 'Entrar';
     $('loginBox').classList.remove('hidden');
+    document.getElementById('loginForm')?.classList.remove('hidden');
   }
 }
 $('accountBtn').onclick = async () => {
   if (customer) { await api('/api/auth/logout', { method: 'POST' }); customer = null; refreshMe(); return; }
-  const phone = prompt('Celular cadastrado:');
-  const pass = prompt('Senha:');
-  if (!phone || !pass) return;
-  try { await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ phone, password: pass }) }); refreshMe(); }
-  catch (e) { alert(e.message); }
+  openDrawer();
+  $('loginBox').classList.remove('hidden');
+  document.getElementById('lPhone')?.focus();
+  document.getElementById('loginForm')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+$('loginBtn').onclick = async () => {
+  const phone = $('lPhone').value, pass = $('lPass').value;
+  if (!phone || !pass) { $('loginMsg').textContent = 'Informe o celular e a senha.'; return; }
+  try {
+    await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ phone, password: pass }) });
+    $('loginMsg').textContent = '';
+    await refreshMe();
+  } catch (e) { $('loginMsg').textContent = e.message; }
 };
 
 $('placeOrder').onclick = async () => {
@@ -170,18 +190,26 @@ $('placeOrder').onclick = async () => {
     const dtype = document.querySelector('input[name="dtype"]:checked').value;
     if (!Object.keys(cart).length) return alert('Sua sacola está vazia.');
     if (!customer && $('fPass').value) {
-      await api('/api/auth/register', { method: 'POST', body: JSON.stringify({
-        name: $('fName').value, phone: $('fPhone').value, password: $('fPass').value,
-        street: $('fStreet').value, neighbourhood: $('fNeighbourhood').value, city: $('fCity').value,
-        lat: coords?.lat, lng: coords?.lng,
-      }) });
+      try {
+        await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ phone: $('fPhone').value, password: $('fPass').value }) });
+      } catch (loginErr) {
+        try {
+          await api('/api/auth/register', { method: 'POST', body: JSON.stringify({
+            name: $('fName').value, phone: $('fPhone').value, password: $('fPass').value,
+            street: $('fStreet').value, number: $('fNumber').value, neighbourhood: $('fNeighbourhood').value, city: $('fCity').value,
+            lat: coords?.lat, lng: coords?.lng,
+          }) });
+        } catch (regErr) {
+          return alert('Não consegui entrar com essa senha. Se você já tem conta, entre com a senha certa no botão "Entrar" — ou use outra senha para criar a conta. (' + regErr.message + ')');
+        }
+      }
       await refreshMe();
     }
     const body = {
       items: Object.entries(cart).map(([id, qty]) => ({ id: Number(id), qty })),
       payment_method: pay, notes: $('fNotes').value,
       customer_name: $('fName').value, customer_phone: $('fPhone').value,
-      address_text: [$('fStreet').value, $('fNeighbourhood').value, $('fCity').value].filter(Boolean).join(', '),
+      address_text: [[$('fStreet').value, $('fNumber').value].filter(Boolean).join(' '), $('fNeighbourhood').value, $('fCity').value].filter(Boolean).join(', '),
       lat: coords?.lat, lng: coords?.lng, delivery_type: dtype,
       cash_amount_cents: pay === 'cash' ? Math.round(Number($('fCash').value || 0) * 100) : null,
     };
