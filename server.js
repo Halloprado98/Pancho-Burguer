@@ -15,13 +15,39 @@ if (!process.env.ADMIN_PASSWORD) {
   console.warn('[security] ADMIN_PASSWORD not set — using demo password "pancho123". Change it in Ajustes / env before go-live.');
 }
 
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
+// Sessões guardadas no Postgres (tabela "sessions"), não na memória:
+// o plano gratuito do Render dorme e reinicia o serviço, e o MemoryStore
+// padrão do express-session perdia todos os logins a cada reinício.
+class PgStore extends session.Store {
+  get(sid, cb) {
+    pool.query('SELECT sess FROM sessions WHERE sid = $1 AND expire > NOW()', [sid])
+      .then(({ rows }) => cb(null, rows.length ? rows[0].sess : null))
+      .catch((e) => cb(e));
+  }
+  set(sid, sess, cb) {
+    const expire = new Date(Date.now() + 1000 * 60 * 60 * 24 * 30);
+    pool.query(
+      'INSERT INTO sessions(sid, sess, expire) VALUES($1, $2, $3) ON CONFLICT(sid) DO UPDATE SET sess = EXCLUDED.sess, expire = EXCLUDED.expire',
+      [sid, sess, expire]
+    ).then(() => cb(null)).catch((e) => cb(e));
+  }
+  destroy(sid, cb) {
+    pool.query('DELETE FROM sessions WHERE sid = $1', [sid]).then(() => cb(null)).catch((e) => cb(e));
+  }
+  touch(sid, sess, cb) {
+    const expire = new Date(Date.now() + 1000 * 60 * 60 * 24 * 30);
+    pool.query('UPDATE sessions SET expire = $1 WHERE sid = $2', [expire, sid]).then(() => cb(null)).catch(() => cb(null));
+  }
+}
 app.use(session({
+  store: new PgStore(),
   secret: process.env.SESSION_SECRET || 'pancho-dev-secret-change-me',
   resave: false,
   saveUninitialized: false,
-  cookie: { maxAge: 1000 * 60 * 60 * 24 * 30, httpOnly: true, sameSite: 'lax' },
+  cookie: { maxAge: 1000 * 60 * 60 * 24 * 30, httpOnly: true, sameSite: 'lax', secure: 'auto' },
 }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -102,23 +128,44 @@ function requireAdmin(req, res, next) {
   return res.status(401).json({ error: 'Área do dono — faça login.' });
 }
 
-async function geocodeAddress(address) {
+async function geocodeOne(query) {
   try {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 6000);
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(address + ', Guaramirim, SC, Brasil')}`;
-    const r = await fetch(url, { headers: { 'User-Agent': 'PanchoBurguer/1.0' }, signal: ctrl.signal });
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=0&q=${encodeURIComponent(query)}`;
+    const r = await fetch(url, { headers: { 'User-Agent': 'PanchoBurguer/1.0 (Pancho Artesanal Burguer)' }, signal: ctrl.signal });
     clearTimeout(t);
+    if (!r.ok) return null;
     const j = await r.json();
     if (j && j[0]) return { lat: Number(j[0].lat), lng: Number(j[0].lon) };
-  } catch (e) { /* best effort — no location is not an error */ }
+  } catch (e) { /* best effort — caller decides what to show */ }
+  return null;
+}
+// BUG ANTES: o endereço digitado ganhava sempre ", Guaramirim, SC, Brasil" no
+// fim — "R. Luiz Abry, 849, Pomerode" virava "..., Pomerode, Guaramirim, SC",
+// o Nominatim não achava nada e a taxa caía para "a combinar no WhatsApp".
+// Agora tentamos o endereço como digitado (a cidade que o cliente informou),
+// depois com Guaramirim, depois só o endereço + Brasil.
+async function geocodeAddress(address) {
+  const a = String(address || '').trim();
+  if (!a) return null;
+  const hasState = /,\s*(SC|Santa Catarina)\b/i.test(a);
+  const tries = [];
+  tries.push(hasState ? `${a}, Brasil` : `${a}, SC, Brasil`);
+  if (!/guaramirim/i.test(a)) tries.push(`${a}, Guaramirim, SC, Brasil`);
+  tries.push(`${a}, Brasil`);
+  for (const q of tries) {
+    const g = await geocodeOne(q);
+    if (g) return { ...g, query: q };
+  }
+  console.warn('[geocode] endereço não encontrado:', a);
   return null;
 }
 
 // ---------- storefront API ----------
 app.get('/api/storefront', async (req, res) => {
   const [products, zones, settings] = await Promise.all([
-    pool.query('SELECT id, name, description, price_cents, category, price_from, active FROM products WHERE active = TRUE ORDER BY category, name'),
+    pool.query('SELECT id, name, description, price_cents, category, price_from, active, image_key FROM products WHERE active = TRUE ORDER BY category, name'),
     getZones(),
     getSettings(),
   ]);
@@ -141,16 +188,21 @@ app.post('/api/estimate-delivery', async (req, res) => {
   const zones = await getZones();
   let la = lat != null ? Number(lat) : null;
   let lo = lng != null ? Number(lng) : null;
+  let geocodeFailed = false;
   if ((la === null || lo === null) && address) {
     const g = await geocodeAddress(address);
     if (g) { la = g.lat; lo = g.lng; }
+    else geocodeFailed = true;
   }
   if (la === null || lo === null || Number.isNaN(la) || Number.isNaN(lo)) {
-    return res.json({ distance_km: null, zone: null, fee_cents: null, message: 'Taxa de entrega a combinar no WhatsApp.' });
+    return res.json({ distance_km: null, zone: null, fee_cents: null, geocode_failed: geocodeFailed,
+      message: geocodeFailed
+        ? 'Não encontrei esse endereço no mapa — confira rua, número e cidade e tente de novo.'
+        : 'Taxa de entrega a combinar no WhatsApp.' });
   }
   const km = haversineKm(Number(settings.shop_lat), Number(settings.shop_lng), la, lo);
   const zone = matchZone(zones, km);
-  res.json({ distance_km: Math.round(km * 10) / 10, zone, fee_cents: zone ? zone.fee_cents : null, lat: la, lng: lo });
+  res.json({ distance_km: Math.round(km * 10) / 10, zone, zone_label: zone ? `${zone.min_km} a ${zone.max_km === null ? 'sem limite' : zone.max_km + ' km'}` : null, fee_cents: zone ? zone.fee_cents : null, lat: la, lng: lo });
 });
 
 app.get('/api/geocode', async (req, res) => {
@@ -170,7 +222,7 @@ app.post('/api/auth/register', async (req, res) => {
   try {
     const { rows } = await pool.query(
       'INSERT INTO customers(name, phone, password_hash, street, number, neighbourhood, city, lat, lng) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, name, phone, street, number, neighbourhood, city, lat, lng',
-      [name, digits(phone), hash, street || '', number || '', neighbourhood || '', city || '', lat ?? null, lng ?? null]
+      [name, digits(phone), hash, street || '', number || '', neighbourhood || '', city || 'Guaramirim', lat ?? null, lng ?? null]
     );
     req.session.customerId = rows[0].id;
     res.json({ customer: rows[0] });
@@ -343,32 +395,47 @@ app.post('/api/admin/login', (req, res) => {
 app.post('/api/admin/logout', (req, res) => { req.session.admin = null; res.json({ ok: true }); });
 
 app.get('/api/admin/data', requireAdmin, async (req, res) => {
+  const monthParam = String(req.query.month || '');
   const [orders, products, customers, settings, zones] = await Promise.all([
-    pool.query('SELECT * FROM orders ORDER BY id DESC LIMIT 200'),
+    pool.query('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),
     pool.query('SELECT * FROM products ORDER BY category, name'),
     pool.query('SELECT id, name, phone, street, number, neighbourhood, city, created_at FROM customers ORDER BY name'),
     getSettings(),
     getZones(),
   ]);
+  // O faturamento "do mês" nunca apaga o histórico: os pedidos ficam todos no
+  // banco e o dono escolhe o mês (?month=AAAA-MM). Sem parâmetro, é o mês atual.
   const now = new Date();
   const todayStr = now.toDateString();
-  const monthKey = `${now.getFullYear()}-${now.getMonth()}`;
-  let today = 0, month = 0, count = 0, revenue = 0;
+  const selMonth = /^\d{4}-\d{2}$/.test(monthParam) ? monthParam : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const [selYear, selMon] = selMonth.split('-').map(Number);
+  const monthsSet = new Set();
+  let today = 0, month = 0, monthCount = 0, count = 0, revenue = 0;
   const best = {};
+  const bestMonth = {};
+  const byPaymentMonth = {};
   for (const o of orders.rows) {
     if (o.status === 'cancelled') continue;
     const d = new Date(o.created_at);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    monthsSet.add(key);
     count++;
     revenue += o.total_cents;
     if (d.toDateString() === todayStr) today += o.total_cents;
-    if (`${d.getFullYear()}-${d.getMonth()}` === monthKey) month += o.total_cents;
+    if (key === selMonth) {
+      month += o.total_cents;
+      monthCount++;
+      byPaymentMonth[o.payment_method] = (byPaymentMonth[o.payment_method] || 0) + o.total_cents;
+      for (const it of JSON.parse(o.items_json)) bestMonth[it.name] = (bestMonth[it.name] || 0) + it.qty;
+    }
     for (const it of JSON.parse(o.items_json)) best[it.name] = (best[it.name] || 0) + it.qty;
   }
-  const bestSellers = Object.entries(best).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([name, qty]) => ({ name, qty }));
-  const byPayment = {};
-  for (const o of orders.rows) if (o.status !== 'cancelled') byPayment[o.payment_method] = (byPayment[o.payment_method] || 0) + o.total_cents;
+  const bestSellers = Object.entries(bestMonth).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([name, qty]) => ({ name, qty }));
+  const byPayment = byPaymentMonth;
+  const months = [...monthsSet].sort().reverse();
+  const monthLabel = new Date(selYear, selMon - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   res.json({
-    finance: { today_cents: today, month_cents: month, avg_ticket_cents: count ? Math.round(revenue / count) : 0, total_orders: count, best_sellers: bestSellers, by_payment: byPayment },
+    finance: { today_cents: today, month_cents: month, month_label: monthLabel, month_key: selMonth, months, month_orders: monthCount, avg_ticket_cents: monthCount ? Math.round(month / monthCount) : 0, total_orders: count, best_sellers: bestSellers, by_payment: byPayment },
     orders: orders.rows.map((o) => ({ ...o, items: JSON.parse(o.items_json), whatsapp_link: waLink(o.customer_phone, orderWhatsAppText(o, settings)) })),
     products: products.rows, customers: customers.rows, settings, zones,
   });
@@ -435,18 +502,21 @@ app.post('/api/admin/orders', requireAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/products', requireAdmin, async (req, res) => {
-  const { id, name, description, price_cents, category, price_from, active } = req.body || {};
+  const { id, name, description, price_cents, category, price_from, active, image_key } = req.body || {};
   if (!name || price_cents === undefined || !category) return res.status(400).json({ error: 'Informe nome, preço e categoria.' });
+  const img = (image_key || '').trim() || null;
   if (id) {
-    const { rows } = await pool.query('UPDATE products SET name=$2, description=$3, price_cents=$4, category=$5, price_from=$6, active=$7 WHERE id=$1 RETURNING *', [id, name, description || '', price_cents, category, !!price_from, active !== false]);
+    const { rows } = await pool.query('UPDATE products SET name=$2, description=$3, price_cents=$4, category=$5, price_from=$6, active=$7, image_key=$8 WHERE id=$1 RETURNING *', [id, name, description || '', price_cents, category, !!price_from, active !== false, img]);
+    if (!rows.length) return res.status(404).json({ error: 'Produto não encontrado.' });
     return res.json({ product: rows[0] });
   }
-  const { rows } = await pool.query('INSERT INTO products(name, description, price_cents, category, price_from, active) VALUES($1,$2,$3,$4,$5,TRUE) RETURNING *', [name, description || '', price_cents, category, !!price_from]);
+  const { rows } = await pool.query('INSERT INTO products(name, description, price_cents, category, price_from, active, image_key) VALUES($1,$2,$3,$4,$5,TRUE,$6) RETURNING *', [name, description || '', price_cents, category, !!price_from, img]);
   res.json({ product: rows[0] });
 });
 
 app.delete('/api/admin/products/:id', requireAdmin, async (req, res) => {
-  await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
+  const { rowCount } = await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
+  if (!rowCount) return res.status(404).json({ error: 'Produto não encontrado.' });
   res.json({ ok: true });
 });
 
