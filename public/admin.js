@@ -1,7 +1,7 @@
 // Pancho — painel do dono
 const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const $ = (id) => document.getElementById(id);
-let data = null, stage = 'open', counterCart = {}, counterCustomer = null, counterCat = 'Todos';
+let data = null, stage = 'open', counterCart = {}, counterCustomer = null, counterCat = 'Todos', zonesDirty = false;
 
 const theme = localStorage.getItem('pancho_theme') || 'light';
 document.documentElement.setAttribute('data-theme', theme);
@@ -35,7 +35,11 @@ document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => {
 
 async function load(quiet) {
   data = await api('/api/admin/data');
-  renderOrders(); renderFinance(); renderMenu(); renderZones(); renderSettings(); renderCounterCats();
+  renderOrders(); renderFinance(); renderMenu();
+  // Não redesenha as faixas enquanto o dono está editando: o refresh
+  // automático de 15 s apagava a taxa digitada antes de salvar.
+  if (!zonesDirty) renderZones();
+  renderSettings(); renderCounterCats();
 }
 
 const STAGES = [['open', 'Em aberto'], ['new', 'Novos'], ['preparing', 'Em montagem'], ['out', 'Saiu para entrega'], ['delivered', 'Finalizados'], ['cancelled', 'Cancelados']];
@@ -107,24 +111,65 @@ $('pSave').onclick = async () => {
 
 function renderZones() {
   $('zoneList').innerHTML = data.zones.map((z, i) => `
-    <div class="two" style="margin-bottom:8px">
-      <div><label>De (km)</label><input type="number" step="0.1" class="zMin" value="${z.min_km}"></div>
-      <div><label>Até (km) — vazio = sem limite</label><input type="number" step="0.1" class="zMax" value="${z.max_km ?? ''}"></div>
-      <div><label>Taxa (R$)</label><input type="number" step="0.01" class="zFee" value="${(z.fee_cents / 100).toFixed(2)}"></div>
+    <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <b>Faixa ${i + 1}</b><span class="note">${z.min_km} km a ${z.max_km === null ? 'sem limite' : z.max_km + ' km'} — ${BRL(z.fee_cents)}</span>
+        <span style="flex:1"></span>
+        <button class="ghost small" type="button" onclick="delZone(${i})" ${data.zones.length <= 1 ? 'disabled' : ''}>Excluir</button>
+      </div>
+      <div class="two" style="margin-top:8px">
+        <div><label>De (km)</label><input type="number" step="0.1" min="0" class="zMin" value="${z.min_km}"></div>
+        <div><label>Até (km) — vazio = sem limite</label><input type="number" step="0.1" class="zMax" value="${z.max_km ?? ''}"></div>
+        <div><label>Taxa (R$)</label><input type="number" step="0.01" min="0" class="zFee" value="${(z.fee_cents / 100).toFixed(2)}"></div>
+      </div>
     </div>`).join('');
 }
-$('zoneAdd').onclick = () => {
-  const last = data.zones[data.zones.length - 1];
-  data.zones.push({ min_km: last && last.max_km !== null ? last.max_km : 20, max_km: null, fee_cents: 0 });
+// Excluir uma faixa fecha o buraco sozinha: a faixa anterior é estendida
+// até onde a excluída ia; se for a primeira, a próxima começa em 0 km.
+// Nada vai para o servidor até clicar em "Salvar faixas".
+window.delZone = (i) => {
+  if (data.zones.length <= 1) { $('zoneMsg').textContent = 'Não dá para excluir a última faixa — precisa ter ao menos uma.'; return; }
+  const z = data.zones[i];
+  const label = `${z.min_km} a ${z.max_km === null ? 'sem limite' : z.max_km + ' km'} — ${BRL(z.fee_cents)}`;
+  if (!confirm(`Excluir a faixa ${label}?`)) return;
+  if (i > 0) {
+    data.zones[i - 1].max_km = z.max_km;
+    $('zoneMsg').textContent = `Faixa ${label} excluída. A faixa anterior foi estendida até ${z.max_km === null ? 'sem limite' : z.max_km + ' km'} para não deixar buraco. Clique em "Salvar faixas" para confirmar.`;
+  } else {
+    data.zones[1].min_km = 0;
+    $('zoneMsg').textContent = `Faixa ${label} excluída. A próxima faixa agora começa em 0 km. Clique em "Salvar faixas" para confirmar.`;
+  }
+  data.zones.splice(i, 1);
+  zonesDirty = true;
   renderZones();
 };
+$('zoneAdd').onclick = () => {
+  const last = data.zones[data.zones.length - 1];
+  // Se a última faixa estava aberta, fecha ela antes de criar a próxima,
+  // senão o salvamento seria recusado ("só a última pode ser aberta").
+  if (last && last.max_km === null) last.max_km = Number(last.min_km) + 5;
+  const start = last ? last.max_km : 0;
+  data.zones.push({ min_km: start, max_km: null, fee_cents: 0 });
+  zonesDirty = true;
+  renderZones();
+  $('zoneMsg').textContent = 'Nova faixa adicionada. Ajuste a taxa e clique em "Salvar faixas".';
+};
+// Qualquer digitação nas faixas marca como "não salvo" para o refresh
+// automático não apagar o que o dono está editando.
+$('zoneList').addEventListener('input', () => {
+  zonesDirty = true;
+  $('zoneMsg').textContent = 'Você tem alterações não salvas — clique em "Salvar faixas".';
+});
 $('zoneSave').onclick = async () => {
   const mins = [...document.querySelectorAll('.zMin')].map((e) => Number(e.value));
   const maxs = [...document.querySelectorAll('.zMax')].map((e) => (e.value === '' ? null : Number(e.value)));
   const fees = [...document.querySelectorAll('.zFee')].map((e) => Math.round(Number(e.value) * 100));
+  if (fees.some((f) => !Number.isFinite(f) || f < 0)) { $('zoneMsg').textContent = 'Informe a taxa (R$) de todas as faixas — só números, sem deixar em branco.'; return; }
+  if (mins.some((m) => !Number.isFinite(m) || m < 0) || maxs.some((m) => m !== null && (!Number.isFinite(m) || m <= 0))) { $('zoneMsg').textContent = 'Confira os km de todas as faixas — só números, a partir de 0.'; return; }
   try {
     const r = await api('/api/admin/zones', { method: 'POST', body: JSON.stringify({ zones: mins.map((m, i) => ({ min_km: m, max_km: maxs[i], fee_cents: fees[i] })) }) });
-    data.zones = r.zones; $('zoneMsg').textContent = 'Faixas salvas.';
+    data.zones = r.zones; zonesDirty = false; renderZones();
+    $('zoneMsg').textContent = 'Faixas salvas: ' + r.zones.map((z) => `${z.min_km} a ${z.max_km === null ? 'sem limite' : z.max_km + ' km'} — ${BRL(z.fee_cents)}`).join('; ') + '.';
   } catch (e) { $('zoneMsg').textContent = e.message; }
 };
 
