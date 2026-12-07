@@ -49,12 +49,19 @@ function waitForServer(proc) {
     assert.strictEqual(r.json.distance_km, undefined, 'estimate must not expose distance to customers');
     console.log('estimate ~0.3km -> R$5 OK');
 
+    // Pomerode: rota de rua bem acima de 20 km -> recusa entrega, oferece retirada
+    r = await req('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({ lat: -26.740, lng: -49.177 }) });
+    assert.strictEqual(r.json.fee_cents, null, 'out of area -> fee null');
+    assert.strictEqual(r.json.out_of_area, true, 'out of area flag');
+    assert.ok(!('distance_km' in r.json) && !('route_km' in r.json), 'customer must not see distance');
+    console.log('estimate Pomerode -> out_of_area OK');
+
     r = await req('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({}) });
     assert.strictEqual(r.json.fee_cents, null, 'no location -> fee null');
     console.log('estimate no location -> null OK');
 
     // customer register + cash order with change
-    r = await req('/api/auth/register', { method: 'POST', body: JSON.stringify({ name: 'Teste Silva', phone: '47999990000', password: '1234', street: 'Rua Teste, 10', neighbourhood: 'Bananal do Sul', city: 'Guaramirim', lat: -26.475, lng: -48.96 }) });
+    r = await req('/api/auth/register', { method: 'POST', body: JSON.stringify({ name: 'Teste Silva', phone: '47999990000', password: '12345678', street: 'Rua Teste, 10', neighbourhood: 'Bananal do Sul', city: 'Guaramirim', lat: -26.475, lng: -48.96 }) });
     assert.strictEqual(r.status, 200, 'register: ' + JSON.stringify(r.json));
     console.log('register OK');
 
@@ -109,7 +116,7 @@ function waitForServer(proc) {
     assert.strictEqual(r.status, 200);
     assert.ok(r.json.finance.total_orders >= 2);
     assert.ok(r.json.finance.best_sellers.some((b) => b.name === 'Bacon Burguer'));
-    assert.strictEqual(r.json.zones.length, 4, 'owner panel must keep seeing delivery zones');
+    assert.strictEqual(r.json.zones.length, 3, 'owner panel must keep seeing delivery zones (ate 5/15/20 km de rota)');
     console.log('admin finance OK, orders:', r.json.finance.total_orders);
 
     console.log('SMOKE TEST PASSED');
