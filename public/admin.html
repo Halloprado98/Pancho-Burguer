@@ -103,7 +103,7 @@
 
     <div id="tab-zones" class="hidden">
       <h3>Faixas de taxa por distância</h3>
-      <p class="note">A primeira faixa começa em 0 km e cada faixa começa onde a anterior termina — sem buraco nem sobreposição. A última pode ficar aberta (sem limite). Para excluir uma faixa que você não usa, clique em <b>Excluir</b> na faixa — a faixa anterior é estendida sozinha para não deixar buraco. As alterações só valem depois de clicar em <b>Salvar faixas</b>.</p>
+      <p class="note">A distância é a da <b>rota de rua</b> (trajeto tipo Google Maps), não a linha reta. Padrão: até 5 km, até 15 km e até 20 km de rota; acima do limite de entrega, o site recusa a entrega e oferece retirada. A primeira faixa começa em 0 km e cada faixa começa onde a anterior termina — sem buraco nem sobreposição. Para excluir uma faixa, clique em <b>Excluir</b> — a faixa anterior é estendida sozinha. As alterações só valem depois de clicar em <b>Salvar faixas</b>.</p>
       <div id="zoneList"></div>
       <p><button id="zoneAdd" type="button" class="ghost">+ Adicionar faixa</button>
       <button id="zoneSave" type="button">Salvar faixas</button></p>
@@ -123,6 +123,10 @@
       <select id="sReceiptWidth"><option value="58">58 mm</option><option value="80">80 mm</option></select>
       <p class="note">Não sabemos o modelo da impressora da loja. Imprima a comanda de teste na máquina real e ajuste 58/80 conforme o papel.</p>
       <p><a id="sReceiptTest" class="btn ghost" href="/receipt/test?width=80" target="_blank" rel="noopener">Imprimir comanda de teste</a></p>
+      <h3 style="margin-top:24px">Entrega por rota de rua</h3>
+      <p id="sMapsStatus" class="note">Verificando configuração…</p>
+      <label>Limite de entrega (km de rota)</label><input id="sMaxDeliveryKm" type="number" step="0.5" min="1" max="100">
+      <p class="note">Acima desse limite o site recusa a entrega e oferece retirada. Padrão: 20 km de rota. O ponto da loja abaixo precisa ser o endereço exato — hoje ainda é o centro do bairro.</p>
       <label>Latitude da loja</label><input id="sLat">
       <label>Longitude da loja</label><input id="sLng">
       <label>Endereço</label><input id="sAddress">
@@ -155,7 +159,7 @@
       <label>Pagamento</label>
       <select id="cPay"><option value="pix">Pix</option><option value="cash">Dinheiro</option><option value="card">Cartão na maquininha</option></select>
       <div id="cCashBox" class="hidden"><label>Vai pagar com quanto? (R$)</label><input id="cCash" type="number" step="0.01"></div>
-      <label>Taxa manual (só se o cliente não tiver localização)</label>
+      <label>Taxa manual (só se não der para calcular a rota, ou exceção do dono fora da área)</label>
       <input id="cManualFee" type="number" step="0.01" placeholder="Ex.: 8">
       <p style="margin-top:12px"><button id="cCreate" type="button">Registrar pedido</button></p>
       <p id="cMsg" class="note"></p>
