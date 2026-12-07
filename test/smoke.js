@@ -49,7 +49,7 @@ function waitForServer(proc) {
     assert.strictEqual(r.json.distance_km, undefined, 'estimate must not expose distance to customers');
     console.log('estimate ~0.3km -> R$5 OK');
 
-    // Pomerode: rota de rua bem acima de 20 km -> recusa entrega, oferece retirada
+    // Pomerode: fora da última faixa do exemplo inicial (fecha em 20) -> recusa
     r = await req('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({ lat: -26.740, lng: -49.177 }) });
     assert.strictEqual(r.json.fee_cents, null, 'out of area -> fee null');
     assert.strictEqual(r.json.out_of_area, true, 'out of area flag');
@@ -111,6 +111,29 @@ function waitForServer(proc) {
     r = await req('/api/admin/zones', { method: 'POST', body: JSON.stringify({ zones: [{ min_km: 0, max_km: 5, fee_cents: 500 }, { min_km: 7, max_km: 10, fee_cents: 1200 }] }) });
     assert.strictEqual(r.status, 400, 'zone gap should fail');
     console.log('zone gap validation OK');
+
+    // dono muda as faixas e o checkout sincroniza sem restart
+    r = await req('/api/admin/zones', { method: 'POST', body: JSON.stringify({ zones: [
+      { min_km: 0, max_km: 5, fee_cents: 500 }, { min_km: 5, max_km: 10, fee_cents: 900 },
+      { min_km: 10, max_km: 15, fee_cents: 1200 }, { min_km: 15, max_km: 25, fee_cents: 2000 },
+      { min_km: 25, max_km: null, fee_cents: 3500 },
+    ] }) });
+    assert.strictEqual(r.status, 200, 'owner custom zones: ' + JSON.stringify(r.json));
+    r = await req('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({ lat: -26.740, lng: -49.177 }) });
+    assert.strictEqual(r.json.fee_cents, 3500, 'Pomerode entra quando o dono abre a última faixa');
+    assert.strictEqual(r.json.out_of_area, false);
+    console.log('owner open-ended zone sync OK');
+
+    // dono fecha em 20 de novo -> acima recusa
+    r = await req('/api/admin/zones', { method: 'POST', body: JSON.stringify({ zones: [
+      { min_km: 0, max_km: 5, fee_cents: 500 }, { min_km: 5, max_km: 15, fee_cents: 1200 },
+      { min_km: 15, max_km: 20, fee_cents: 1700 },
+    ] }) });
+    assert.strictEqual(r.status, 200);
+    r = await req('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({ lat: -26.740, lng: -49.177 }) });
+    assert.strictEqual(r.json.fee_cents, null);
+    assert.strictEqual(r.json.out_of_area, true);
+    console.log('owner closed-at-20 zone sync OK');
 
     r = await req('/api/admin/data');
     assert.strictEqual(r.status, 200);
