@@ -2,6 +2,7 @@
 const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const $ = (id) => document.getElementById(id);
 let data = null, stage = 'open', counterCart = {}, counterCustomer = null, counterCat = 'Todos', zonesDirty = false, productDirty = false, selMonth = '', customerDirty = false, selectedCustomerId = null, customerQuery = '';
+let counterRequestId = null;
 
 const theme = localStorage.getItem('pancho_theme') || 'light';
 document.documentElement.setAttribute('data-theme', theme);
@@ -60,21 +61,21 @@ function renderOrders() {
       ${o.points_discount_cents ? `<div class="line"><span>Desconto de pontos (${o.points_redeemed} pontos)</span><span>-${BRL(o.points_discount_cents)}</span></div>` : ''}
       <div class="line"><span>Taxa</span><span>${o.delivery_fee_cents === null ? 'a combinar no WhatsApp' : BRL(o.delivery_fee_cents)}</span></div>
       <div class="total"><span>Total</span><span>${BRL(o.total_cents)}</span></div>
-      <p>Pagamento: ${o.payment_method === 'pix' ? (o.pix_confirmed ? '<b>PAGO COM PIX ✓</b>' : 'Pix — aguardando confirmação') : o.payment_method === 'cash' ? `Dinheiro — troco de ${BRL(o.change_cents || 0)}` : 'Cartão na maquininha'}</p>
+      <p>Pagamento: ${o.payment_method === 'pix' ? (o.pix_confirmed ? '<b>PAGO COM PIX ✓</b>' : o.pix_provider === 'mercadopago' ? `Pix automático — aguardando pagamento${o.pix_expires_at ? ` até ${new Date(o.pix_expires_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}` : 'Pix manual — aguardando confirmação') : o.payment_method === 'cash' ? `Dinheiro — troco de ${BRL(o.change_cents || 0)}` : 'Cartão na maquininha'}</p>
       <p class="note">Criado: ${new Date(o.created_at).toLocaleString('pt-BR')}${o.printed_at ? ` — Comanda impressa às ${new Date(o.printed_at).toLocaleTimeString('pt-BR')}` : ''}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${o.payment_method === 'pix' && !o.pix_confirmed ? `<button type="button" onclick="confirmPix(${o.id})">Confirmar Pix recebido</button>` : ''}
+        ${o.payment_method === 'pix' && !o.pix_confirmed && o.pix_provider !== 'mercadopago' ? `<button type="button" onclick="confirmPix(${o.id})">Confirmar Pix manual recebido</button>` : ''}
         ${o.status === 'new' ? `<button type="button" onclick="setStatus(${o.id},'preparing')">Aceitar e preparar</button>` : ''}
         ${o.status === 'preparing' ? `<button type="button" onclick="setStatus(${o.id},'out')">Saiu para entrega</button>` : ''}
         ${o.status === 'out' ? `<button type="button" onclick="setStatus(${o.id},'delivered')">Entregue</button>` : ''}
         ${['new', 'preparing', 'out'].includes(o.status) ? `<button type="button" class="ghost" onclick="setStatus(${o.id},'cancelled')">Cancelar</button>` : ''}
-        <a class="btn ghost" href="/receipt/${o.id}" target="_blank" rel="noopener" onclick="markPrinted(${o.id})">Imprimir comanda (80mm)</a>
+        <a class="btn ghost" href="/receipt/${o.id}" target="_blank" rel="noopener" onclick="markPrinted(${o.id})">Imprimir comanda</a>
         <a class="btn ghost" href="${o.whatsapp_link}" target="_blank" rel="noopener">Avisar o cliente no WhatsApp</a>
       </div>
     </article>`).join('') || '<p class="note">Nenhum pedido nessa etapa.</p>';
 }
 window.setStatus = async (id, s) => { try { await api(`/api/admin/orders/${id}/status`, { method: 'POST', body: JSON.stringify({ status: s }) }); load(); } catch (e) { alert(e.message); } };
-window.confirmPix = async (id) => { await api(`/api/admin/orders/${id}/confirm-pix`, { method: 'POST' }); load(); };
+window.confirmPix = async (id) => { try { await api(`/api/admin/orders/${id}/confirm-pix`, { method: 'POST' }); load(); } catch (e) { alert(e.message); } };
 window.markPrinted = async (id) => { try { await api(`/api/admin/orders/${id}/mark-printed`, { method: 'POST' }); } catch (e) {} };
 
 $('finMonth').onchange = () => { selMonth = $('finMonth').value; load(); };
@@ -376,13 +377,30 @@ function renderSettings() {
   const s = data.settings;
   $('sWhatsapp').value = s.whatsapp; $('sPixKey').value = s.pix_key; $('sPixName').value = s.pix_name;
   $('sLat').value = s.shop_lat; $('sLng').value = s.shop_lng; $('sAddress').value = s.address; $('sHours').value = s.hours;
+  const integ = data.integrations || {};
+  $('sMercadoPagoStatus').textContent = integ.mercado_pago_configured
+    ? `Pix automático ATIVO via Mercado Pago. Webhook ${integ.mercado_pago_webhook_secret_configured ? 'com segredo configurado' : 'sem segredo — configure MERCADO_PAGO_WEBHOOK_SECRET no Render'}. Pix não pago expira em ${integ.pix_expires_minutes || 30} min.`
+    : 'Pix automático ainda NÃO configurado: falta a conta/aplicação Mercado Pago da Pancho e colar o token no Render. Enquanto isso vale o Pix manual abaixo.';
+  if (!document.activeElement || document.activeElement.id !== 'sReceiptWidth') $('sReceiptWidth').value = String(s.receipt_width_mm || '80');
+  $('sReceiptTest').href = `/receipt/test?width=${$('sReceiptWidth').value}`;
   if (document.activeElement && document.activeElement.id && document.activeElement.id.startsWith('sPoints')) return;
   $('sPointsEnabled').checked = String(s.points_enabled) === 'true';
   $('sPointsPerReal').value = s.points_per_real ?? 1;
-  $('sPointsValue').value = ((Number(s.points_discount_cents_per_point) || 5) / 100).toFixed(2);
-  $('sPointsMin').value = s.points_min_redeem ?? 100;
-  $('sPointsValidity').value = s.points_validity_days ?? 0;
+  $('sPointsValue').value = ((Number(s.points_discount_cents_per_point) || 2) / 100).toFixed(2);
+  $('sPointsMin').value = s.points_min_redeem ?? 200;
+  $('sPointsValidity').value = s.points_validity_days ?? 180;
+  $('sPointsMaxPercent').value = s.points_max_discount_percent ?? 10;
+  updatePointsEquivalence();
 }
+function updatePointsEquivalence() {
+  const perReal = Number($('sPointsPerReal').value || 0);
+  const valueCents = Math.round(Number($('sPointsValue').value || 0) * 100);
+  const pct = perReal * valueCents;
+  const min = Number($('sPointsMin').value || 0);
+  $('sPointsEquivalence').textContent = `Custo dessa regra: ${pct.toFixed(2).replace('.', ',')}% de cashback. Ex.: cliente que gasta R$ 60,00 ganha ${Math.floor(60 * perReal)} pontos = ${BRL(Math.floor(60 * perReal) * valueCents)} de desconto futuro. Mínimo para resgatar: ${min} pontos (${BRL(min * valueCents)}).`;
+}
+['sPointsPerReal', 'sPointsValue', 'sPointsMin'].forEach((id) => $(id).addEventListener('input', updatePointsEquivalence));
+$('sReceiptWidth').onchange = () => { $('sReceiptTest').href = `/receipt/test?width=${$('sReceiptWidth').value}`; };
 $('sSave').onclick = async () => {
   await api('/api/admin/settings', { method: 'POST', body: JSON.stringify({
     whatsapp: $('sWhatsapp').value, pix_key: $('sPixKey').value, pix_name: $('sPixName').value,
@@ -392,6 +410,8 @@ $('sSave').onclick = async () => {
     points_discount_cents_per_point: Math.round(Number($('sPointsValue').value || 0) * 100),
     points_min_redeem: $('sPointsMin').value,
     points_validity_days: $('sPointsValidity').value,
+    points_max_discount_percent: $('sPointsMaxPercent').value,
+    receipt_width_mm: $('sReceiptWidth').value,
   }) });
   $('sMsg').textContent = 'Ajustes salvos.';
 };
@@ -431,7 +451,9 @@ $('cCreate').onclick = async () => {
       payment_method: $('cPay').value,
       cash_amount_cents: $('cPay').value === 'cash' ? Math.round(Number($('cCash').value || 0) * 100) : null,
       manual_fee_cents: $('cManualFee').value ? Math.round(Number($('cManualFee').value) * 100) : null,
+      client_request_id: counterRequestId || (counterRequestId = (crypto.randomUUID ? crypto.randomUUID() : `counter-${Date.now()}-${Math.random().toString(16).slice(2)}`)),
     }) });
+    counterRequestId = null;
     counterCart = {}; counterCustomer = null;
     $('cSearch').value = ''; $('cResults').innerHTML = '';
     $('cName').value = ''; $('cPhone').value = ''; $('cAddress').value = '';
