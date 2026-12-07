@@ -57,6 +57,7 @@ function renderOrders() {
       <p>${o.customer_name} — ${o.customer_phone}<br>${o.address_text || 'Retirada no balcão'}${o.notes ? `<br>Obs: ${o.notes}` : ''}</p>
       ${o.items.map((i) => `<div class="line"><span>${i.qty}x ${i.name}</span><span>${BRL(i.price_cents * i.qty)}</span></div>`).join('')}
       <div class="line"><span>Subtotal</span><span>${BRL(o.subtotal_cents)}</span></div>
+      ${o.points_discount_cents ? `<div class="line"><span>Desconto de pontos (${o.points_redeemed} pontos)</span><span>-${BRL(o.points_discount_cents)}</span></div>` : ''}
       <div class="line"><span>Taxa</span><span>${o.delivery_fee_cents === null ? 'a combinar no WhatsApp' : BRL(o.delivery_fee_cents)}</span></div>
       <div class="total"><span>Total</span><span>${BRL(o.total_cents)}</span></div>
       <p>Pagamento: ${o.payment_method === 'pix' ? (o.pix_confirmed ? '<b>PAGO COM PIX ✓</b>' : 'Pix — aguardando confirmação') : o.payment_method === 'cash' ? `Dinheiro — troco de ${BRL(o.change_cents || 0)}` : 'Cartão na maquininha'}</p>
@@ -133,7 +134,7 @@ $('pImg').addEventListener('input', () => { const v = $('pImg').value.trim(); se
 function resetProductForm() {
   $('pId').value = ''; $('pName').value = ''; $('pDesc').value = ''; $('pCat').value = '';
   $('pPrice').value = ''; $('pImg').value = ''; $('pImgFile').value = ''; setPhotoPreview('');
-  $('pFrom').checked = false; $('pActive').checked = true;
+  $('pFrom').checked = false; $('pActive').checked = true; $('pTurbine').checked = false;
   $('pFormTitle').textContent = 'Adicionar produto';
   productDirty = false;
 }
@@ -141,7 +142,7 @@ function renderMenu() {
   $('catsList').innerHTML = [...new Set(data.products.map((p) => p.category))].map((c) => `<option value="${c}">`).join('');
   $('menuList').innerHTML = data.products.map((p) => `
     <div class="line"><span><b>${p.name}</b> — ${p.category}<br><span class="note">${p.description}</span></span>
-    <span>${BRL(p.price_cents)} <button class="ghost small" type="button" onclick="editProduct(${p.id})">Editar</button>
+    <span>${p.turbine ? '<span class="badge">Turbine</span> ' : ''}${BRL(p.price_cents)} <button class="ghost small" type="button" onclick="editProduct(${p.id})">Editar</button>
     <button class="ghost small" type="button" onclick="delProduct(${p.id})">Remover</button></span></div>`).join('');
 }
 window.editProduct = (id) => {
@@ -149,7 +150,7 @@ window.editProduct = (id) => {
   if (!p) { $('pMsg').textContent = 'Produto não encontrado — recarregue a página.'; return; }
   $('pId').value = p.id; $('pName').value = p.name; $('pDesc').value = p.description; $('pCat').value = p.category;
   $('pPrice').value = (p.price_cents / 100).toFixed(2); $('pImg').value = p.image_key || ''; $('pImgFile').value = ''; setPhotoPreview(p.image_key || '');
-  $('pFrom').checked = p.price_from; $('pActive').checked = p.active;
+  $('pFrom').checked = p.price_from; $('pActive').checked = p.active; $('pTurbine').checked = !!p.turbine;
   $('pFormTitle').textContent = 'Editar produto: ' + p.name;
   $('pMsg').textContent = 'Editando "' + p.name + '" — altere o que quiser e clique em "Salvar produto". Para voltar a adicionar um produto novo, clique em "Cancelar / Novo produto".';
   productDirty = true;
@@ -170,7 +171,7 @@ $('pSave').onclick = async () => {
     const r = await api('/api/admin/products', { method: 'POST', body: JSON.stringify({
       id: $('pId').value ? Number($('pId').value) : undefined, name: $('pName').value, description: $('pDesc').value,
       category: $('pCat').value, price_cents: Math.round(Number($('pPrice').value) * 100),
-      price_from: $('pFrom').checked, active: $('pActive').checked, image_key: $('pImg').value,
+      price_from: $('pFrom').checked, active: $('pActive').checked, image_key: $('pImg').value, turbine: $('pTurbine').checked,
     }) });
     $('pMsg').textContent = `Produto "${r.product.name}" salvo.`;
     resetProductForm();
@@ -267,12 +268,12 @@ function renderCustomers() {
   const q = customerQuery.trim().toLowerCase();
   const qDigits = q.replace(/\D/g, '');
   const list = data.customers
-    .filter((c) => !q || c.name.toLowerCase().includes(q) || (qDigits && c.phone.includes(qDigits)))
+    .filter((c) => !q || c.name.toLowerCase().includes(q) || (qDigits && (c.phone || '').includes(qDigits) || (c.email || '').toLowerCase().includes(q)))
     .sort((a, b) => Number(!!b.password_reset_pending) - Number(!!a.password_reset_pending) || a.name.localeCompare(b.name));
   $('customerList').innerHTML = list.map((c) => `
     <article class="card" style="margin-bottom:12px;padding:14px">
       <div class="row"><b>${esc(c.name)}</b><span>${c.password_reset_pending ? '<span class="badge">Senha temporária solicitada</span>' : ''}${c.must_change_password ? ' <span class="badge">Troca de senha pendente</span>' : ''}</span></div>
-      <p>${esc(c.phone)}<br>${esc(customerAddress(c))}<br><span class="note">Cadastro: ${fmtDate(c.created_at)}</span></p>
+      <p>${esc(c.phone || 'sem WhatsApp')}${c.email ? ' · ' + esc(c.email) : ''}<br>${esc(customerAddress(c))}<br><span class="note">Cadastro: ${fmtDate(c.created_at)} · Pontos: <b>${c.points_balance || 0}</b></span></p>
       <p><b>${c.orders_count || 0}</b> pedido(s) · Total gasto <b>${BRL(c.total_spent_cents || 0)}</b> · Ticket médio <b>${BRL(c.avg_ticket_cents || 0)}</b><br>
       <span class="note">Último pedido: ${fmtDate(c.last_order_at)}</span></p>
       ${c.notes ? `<p><b>Observações:</b> ${esc(c.notes)}</p>` : ''}
@@ -280,7 +281,8 @@ function renderCustomers() {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="ghost small" onclick="customerDetail(${c.id})">Detalhes / histórico</button>
         <button type="button" class="ghost small" onclick="editCustomer(${c.id})">Editar</button>
-        <button type="button" class="small" onclick="tempPasswordCustomer(${c.id})">Gerar senha temporária</button>
+        <button type="button" class="ghost small" onclick="adjustPoints(${c.id})">Ajustar pontos</button>
+        <button type="button" class="ghost small" onclick="tempPasswordCustomer(${c.id})">Emergência: senha temporária</button>
         <a class="btn ghost small" href="${promoWaLink(c)}" target="_blank" rel="noopener">Enviar promoção no WhatsApp</a>
         <button type="button" class="ghost small" onclick="counterForCustomer(${c.id})">Pedido manual</button>
       </div>
@@ -294,14 +296,14 @@ function renderCustomerDetail() {
   $('customerDetail').innerHTML = `
     <article class="card" style="padding:14px">
       <h3 style="margin-top:0">${esc(c.name)} — histórico</h3>
-      <p>${esc(c.phone)} — ${esc(customerAddress(c))}<br>
+      <p>${esc(c.phone || '')}${c.email ? ' · ' + esc(c.email) : ''} — ${esc(customerAddress(c))} · Pontos: <b>${c.points_balance || 0}</b><br>
       ${c.orders_count || 0} pedido(s) · ${BRL(c.total_spent_cents || 0)} no total · ticket médio ${BRL(c.avg_ticket_cents || 0)} · último pedido ${fmtDate(c.last_order_at)}</p>
       ${orders.map((o) => `<div class="line"><span>#${o.id} — ${fmtDateTime(o.created_at)} — ${esc(o.status)}<br><span class="note">${o.items.map((i) => `${i.qty}x ${esc(i.name)}`).join(', ')}</span></span><span>${BRL(o.total_cents)}</span></div>`).join('') || '<p class="note">Esse cliente ainda não fez pedidos.</p>'}
     </article>`;
 }
 window.customerDetail = (id) => { selectedCustomerId = id; renderCustomerDetail(); $('customerDetail').scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); };
 function resetCustomerForm() {
-  $('cuId').value = ''; $('cuName').value = ''; $('cuPhone').value = '';
+  $('cuId').value = ''; $('cuName').value = ''; $('cuPhone').value = ''; $('cuEmail').value = '';
   $('cuStreet').value = ''; $('cuNumber').value = ''; $('cuNeighbourhood').value = '';
   $('cuCity').value = 'Guaramirim'; $('cuNotes').value = ''; $('cuPromo').value = '';
   $('customerFormTitle').textContent = 'Adicionar cliente';
@@ -310,7 +312,7 @@ function resetCustomerForm() {
 window.editCustomer = (id) => {
   const c = data.customers.find((x) => x.id === id);
   if (!c) { $('cuMsg').textContent = 'Cliente não encontrado — recarregue a página.'; return; }
-  $('cuId').value = c.id; $('cuName').value = c.name; $('cuPhone').value = c.phone;
+  $('cuId').value = c.id; $('cuName').value = c.name; $('cuPhone').value = c.phone || ''; $('cuEmail').value = c.email || '';
   $('cuStreet').value = c.street || ''; $('cuNumber').value = c.number || '';
   $('cuNeighbourhood').value = c.neighbourhood || ''; $('cuCity').value = c.city || 'Guaramirim';
   $('cuNotes').value = c.notes || ''; $('cuPromo').value = c.promotion_note || '';
@@ -332,18 +334,29 @@ window.tempPasswordCustomer = async (id) => {
     load(true);
   } catch (e) { $('cuMsg').textContent = 'Não consegui gerar: ' + e.message; }
 };
+window.adjustPoints = async (id) => {
+  const c = data.customers.find((x) => x.id === id);
+  const v = prompt(`Ajustar pontos de ${c.name} (saldo atual: ${c.points_balance || 0}). Digite quantos adicionar, ou negativo para retirar:`, '');
+  if (v === null || v.trim() === '') return;
+  const note = prompt('Motivo do ajuste (fica registrado):', 'Ajuste manual do dono') || 'Ajuste manual do dono';
+  try {
+    const r = await api(`/api/admin/customers/${id}/points`, { method: 'POST', body: JSON.stringify({ points: Number(v), note }) });
+    $('cuMsg').textContent = `Pontos ajustados. Novo saldo de ${c.name}: ${r.points_balance}.`;
+    load(true);
+  } catch (e) { $('cuMsg').textContent = 'Não consegui ajustar: ' + e.message; }
+};
 window.counterForCustomer = (id) => {
   document.querySelector('[data-tab="counter"]').click();
   cPick(id);
 };
 $('customerSearch').oninput = () => { customerQuery = $('customerSearch').value; renderCustomers(); };
-['cuName', 'cuPhone', 'cuStreet', 'cuNumber', 'cuNeighbourhood', 'cuCity', 'cuNotes', 'cuPromo'].forEach((id) => $(id).addEventListener('input', () => { customerDirty = true; }));
+['cuName', 'cuPhone', 'cuEmail', 'cuStreet', 'cuNumber', 'cuNeighbourhood', 'cuCity', 'cuNotes', 'cuPromo'].forEach((id) => $(id).addEventListener('input', () => { customerDirty = true; }));
 $('cuCancel').onclick = () => { resetCustomerForm(); $('cuMsg').textContent = 'Formulário limpo — pronto para adicionar um cliente novo.'; $('cuTempLink').innerHTML = ''; };
 $('cuSave').onclick = async () => {
   try {
     const r = await api('/api/admin/customers', { method: 'POST', body: JSON.stringify({
       id: $('cuId').value ? Number($('cuId').value) : undefined,
-      name: $('cuName').value, phone: $('cuPhone').value,
+      name: $('cuName').value, phone: $('cuPhone').value, email: $('cuEmail').value,
       street: $('cuStreet').value, number: $('cuNumber').value,
       neighbourhood: $('cuNeighbourhood').value, city: $('cuCity').value,
       notes: $('cuNotes').value, promotion_note: $('cuPromo').value,
@@ -363,11 +376,22 @@ function renderSettings() {
   const s = data.settings;
   $('sWhatsapp').value = s.whatsapp; $('sPixKey').value = s.pix_key; $('sPixName').value = s.pix_name;
   $('sLat').value = s.shop_lat; $('sLng').value = s.shop_lng; $('sAddress').value = s.address; $('sHours').value = s.hours;
+  if (document.activeElement && document.activeElement.id && document.activeElement.id.startsWith('sPoints')) return;
+  $('sPointsEnabled').checked = String(s.points_enabled) === 'true';
+  $('sPointsPerReal').value = s.points_per_real ?? 1;
+  $('sPointsValue').value = ((Number(s.points_discount_cents_per_point) || 5) / 100).toFixed(2);
+  $('sPointsMin').value = s.points_min_redeem ?? 100;
+  $('sPointsValidity').value = s.points_validity_days ?? 0;
 }
 $('sSave').onclick = async () => {
   await api('/api/admin/settings', { method: 'POST', body: JSON.stringify({
     whatsapp: $('sWhatsapp').value, pix_key: $('sPixKey').value, pix_name: $('sPixName').value,
     shop_lat: $('sLat').value, shop_lng: $('sLng').value, address: $('sAddress').value, hours: $('sHours').value,
+    points_enabled: $('sPointsEnabled').checked ? 'true' : 'false',
+    points_per_real: $('sPointsPerReal').value,
+    points_discount_cents_per_point: Math.round(Number($('sPointsValue').value || 0) * 100),
+    points_min_redeem: $('sPointsMin').value,
+    points_validity_days: $('sPointsValidity').value,
   }) });
   $('sMsg').textContent = 'Ajustes salvos.';
 };
