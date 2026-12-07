@@ -38,7 +38,7 @@ test('rota maior que a reta muda de faixa (exemplo Jaraguá/Schroeder)', async (
   assert.equal(matchDeliveryZone(DEFAULT_DELIVERY_ZONES, route.km).fee_cents, 1200);
 });
 
-test('acima de 20 km de rota recusa (Pomerode/Blumenau)', async () => {
+test('fora da última faixa configurada recusa (exemplo padrão fecha em 20)', async () => {
   _routeCache.clear();
   const fetchImpl = async () => ({
     ok: true,
@@ -88,4 +88,22 @@ test('cache evita chamada repetida para o mesmo endereço', async () => {
   assert.equal(a.km, 4.8);
   assert.equal(b.km, 4.8);
   assert.equal(calls, 1);
+});
+
+test('dono configura faixas livremente, sem teto fixo de 20 km', () => {
+  const custom = [
+    { min_km: 0, max_km: 5, fee_cents: 500 },
+    { min_km: 5, max_km: 10, fee_cents: 900 },
+    { min_km: 10, max_km: 15, fee_cents: 1200 },
+    { min_km: 15, max_km: 25, fee_cents: 2000 },
+  ];
+  assert.equal(matchDeliveryZone(custom, 7).fee_cents, 900);
+  assert.equal(matchDeliveryZone(custom, 13.3).fee_cents, 1200);
+  assert.equal(matchDeliveryZone(custom, 22).fee_cents, 2000);
+  assert.equal(matchDeliveryZone(custom, 25).fee_cents, 2000);
+  assert.equal(matchDeliveryZone(custom, 25.01), null);
+
+  const openEnded = [...custom, { min_km: 25, max_km: null, fee_cents: 3500 }];
+  assert.equal(matchDeliveryZone(openEnded, 48.2).fee_cents, 3500, 'Pomerode entra se o dono abrir a última faixa');
+  assert.equal(matchDeliveryZone(openEnded, 120).fee_cents, 3500);
 });
