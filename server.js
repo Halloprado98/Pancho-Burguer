@@ -327,14 +327,12 @@ async function geocodeAddress(address) {
 
 // ---------- storefront API ----------
 app.get('/api/storefront', async (req, res) => {
-  const [products, zones, settings] = await Promise.all([
+  const [products, settings] = await Promise.all([
     pool.query('SELECT id, name, description, price_cents, category, price_from, active, image_key, turbine FROM products WHERE active = TRUE ORDER BY category, name'),
-    getZones(),
     getSettings(),
   ]);
   res.json({
     products: products.rows,
-    zones,
     whatsapp: settings.whatsapp,
     pix_key: settings.pix_key,
     pix_name: settings.pix_name,
@@ -361,14 +359,14 @@ app.post('/api/estimate-delivery', async (req, res) => {
     else geocodeFailed = true;
   }
   if (la === null || lo === null || Number.isNaN(la) || Number.isNaN(lo)) {
-    return res.json({ distance_km: null, zone: null, fee_cents: null, geocode_failed: geocodeFailed,
+    return res.json({ fee_cents: null, geocode_failed: geocodeFailed,
       message: geocodeFailed
         ? 'Não encontrei esse endereço no mapa — confira rua, número e cidade e tente de novo.'
         : 'Taxa de entrega a combinar no WhatsApp.' });
   }
   const km = haversineKm(Number(settings.shop_lat), Number(settings.shop_lng), la, lo);
   const zone = matchZone(zones, km);
-  res.json({ distance_km: Math.round(km * 10) / 10, zone, zone_label: zone ? `${zone.min_km} a ${zone.max_km === null ? 'sem limite' : zone.max_km + ' km'}` : null, fee_cents: zone ? zone.fee_cents : null, lat: la, lng: lo });
+  res.json({ fee_cents: zone ? zone.fee_cents : null, lat: la, lng: lo });
 });
 
 app.get('/api/geocode', async (req, res) => {
