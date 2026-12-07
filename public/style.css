@@ -136,3 +136,7 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 .order-confirmation .btn{text-decoration:none;white-space:nowrap;background:var(--sage);border-color:var(--sage)}
 .order-confirmation .btn:hover{background:var(--terra);border-color:var(--terra)}
 @media(max-width:700px){.order-confirmation{align-items:flex-start;flex-wrap:wrap}.order-confirmation .btn{order:3;width:100%;text-align:center}}
+
+.pix-payment{flex-basis:100%;border-top:1px dashed var(--line);padding-top:12px}
+.pix-payment img{width:220px;max-width:80vw;height:auto;display:block;margin:0 auto 10px;background:#fff;padding:8px;border-radius:10px}
+.pix-payment textarea{width:100%;box-sizing:border-box}
