@@ -286,7 +286,15 @@ async function refreshMe() {
     }
     $('authHello').textContent = `Olá, ${c.name}!`;
     $('authData').textContent = `${[c.email, c.phone].filter(Boolean).join(' · ')} — ${[c.street, c.number, c.neighbourhood, c.city].filter(Boolean).join(', ') || 'sem endereço salvo'}`;
+    $('epName').value = c.name || ''; $('epEmail').value = c.email || ''; $('epPhone').value = c.phone || '';
+    $('epStreet').value = c.street || ''; $('epNumber').value = c.number || '';
+    $('epNeighbourhood').value = c.neighbourhood || ''; $('epCity').value = c.city || 'Guaramirim';
+    $('epEmail').readOnly = !!c.google_linked;
+    $('epEmailNote').textContent = c.google_linked
+      ? 'Você entra com o Google, então o e-mail não pode ser trocado por aqui.'
+      : '';
     if (c.lat) { coords = { lat: c.lat, lng: c.lng }; const est = await api('/api/estimate-delivery', { method: 'POST', body: JSON.stringify(coords) }); applyFee(est); }
+    else if (c.street && c.number) { coords = null; await estimateFromAddress(); }
     try {
       const mp = await api('/api/my-points');
       customer.points_balance = mp.balance;
@@ -373,6 +381,28 @@ $('cpSave').onclick = async () => {
     $('cpMsg').textContent = 'Dados salvos.';
     await refreshMe();
   } catch (e) { $('cpMsg').textContent = e.message; }
+};
+$('editProfileBtn').onclick = () => {
+  $('editProfileBox').classList.toggle('hidden');
+  $('epMsg').textContent = '';
+};
+$('epCancel').onclick = () => { $('editProfileBox').classList.add('hidden'); refreshMe(); };
+$('epSave').onclick = async () => {
+  const payload = {
+    name: $('epName').value.trim(), email: $('epEmail').value.trim(), phone: $('epPhone').value.trim(),
+    street: $('epStreet').value.trim(), number: $('epNumber').value.trim(),
+    neighbourhood: $('epNeighbourhood').value.trim(), city: $('epCity').value.trim(),
+  };
+  if (!payload.name || !payload.phone || !payload.street || !payload.number || !payload.neighbourhood || !payload.city) {
+    $('epMsg').textContent = 'Preencha nome, WhatsApp, rua, número, bairro e cidade.'; return;
+  }
+  try {
+    const r = await api('/api/auth/update', { method: 'POST', body: JSON.stringify(payload) });
+    coords = null; // endereço pode ter mudado: recalcula a taxa pelo novo
+    await refreshMe();
+    $('editProfileBox').classList.remove('hidden');
+    $('epMsg').textContent = r.message || 'Perfil atualizado.';
+  } catch (e) { $('epMsg').textContent = e.message; }
 };
 $('changePassBtn').onclick = async () => {
   const nova = $('newPass').value, conf = $('newPass2').value;
