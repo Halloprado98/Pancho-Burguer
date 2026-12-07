@@ -27,7 +27,6 @@
     <button type="button" data-side="home">Home</button>
     <button type="button" data-side="menu">Cardápio</button>
     <button type="button" data-side="cart">Carrinho / Sacola</button>
-    <button type="button" data-side="fee">Taxa de entrega</button>
     <button type="button" data-side="location">Localização</button>
     <a id="sideCall" href="tel:+5547988493651">Ligar</a>
     <a id="sideWhats" href="https://wa.me/5547988493651" target="_blank" rel="noopener">WhatsApp</a>
@@ -40,11 +39,18 @@
     <h3>Funcionamento</h3><p id="sideHours"></p>
     <h3>Formas de pagamento</h3>
     <p>Dinheiro, Pix, cartão de débito e cartão de crédito na maquininha (na entrega ou retirada).</p>
-    <p class="note" id="sideZones"></p>
   </div>
 </aside>
 
 <main class="wrap" id="top">
+  <section id="orderConfirmation" class="order-confirmation hidden" role="status" aria-live="polite">
+    <div class="order-confirmation-text">
+      <strong id="orderConfirmationTitle"></strong>
+      <p id="orderConfirmationText" class="note"></p>
+    </div>
+    <a id="orderWhatsApp" class="btn" href="https://wa.me/5547988493651" target="_blank" rel="noopener">Confirmar no WhatsApp</a>
+    <button id="closeOrderConfirmation" class="ghost small close-x" type="button" aria-label="Fechar confirmação do pedido">✕</button>
+  </section>
   <section class="hero">
     <img class="hero-img" src="https://images.unsplash.com/photo-1550547660-d9450f859349?w=1600&q=80&auto=format&fit=crop" alt="Lanche artesanal da Pancho" loading="eager" onerror="this.style.display='none'">
     <div class="hero-text">
@@ -229,7 +235,7 @@
     </div>
     <div>
       <h3>Entrega</h3>
-      <p>Taxa por distância, calculada automaticamente pelo seu endereço ou localização. Sem endereço, a taxa é combinada no WhatsApp.</p>
+      <p>Taxa de entrega calculada automaticamente pelo seu endereço ou localização. Sem endereço, a taxa é combinada no WhatsApp.</p>
     </div>
     <div>
       <h3>Endereço e horários</h3>
