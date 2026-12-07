@@ -184,6 +184,12 @@ async function refreshMe() {
     $('guestName').textContent = c.name; $('guestPhone').textContent = c.phone;
     $('authOut').classList.add('hidden');
     $('authIn').classList.remove('hidden');
+    $('changePassBox').classList.toggle('hidden', !c.must_change_password);
+    if (c.must_change_password) {
+      $('accountBtn').textContent = 'Trocar senha';
+      $('changePassMsg').textContent = 'Você entrou com a senha temporária. Crie uma nova senha para continuar.';
+      openAccount();
+    }
     $('authHello').textContent = `Olá, ${c.name}!`;
     $('authData').textContent = `${c.phone} — ${[c.street, c.number, c.neighbourhood, c.city].filter(Boolean).join(', ') || 'sem endereço salvo'}`;
     if (c.lat) { coords = { lat: c.lat, lng: c.lng }; const est = await api('/api/estimate-delivery', { method: 'POST', body: JSON.stringify(coords) }); applyFee(est); }
@@ -195,6 +201,7 @@ async function refreshMe() {
     $('guestForm').classList.remove('hidden');
     $('authOut').classList.remove('hidden');
     $('authIn').classList.add('hidden');
+    $('changePassBox').classList.add('hidden');
     $('myOrders').innerHTML = '<p class="note">Faça login para ver seus pedidos.</p>';
   }
   renderCart();
@@ -207,18 +214,49 @@ function showAuthTab(which) {
   $('tabRegister').classList.toggle('active', which === 'register');
   $('paneLogin').classList.toggle('hidden', which !== 'login');
   $('paneRegister').classList.toggle('hidden', which !== 'register');
+  $('paneForgot').classList.toggle('hidden', which !== 'forgot');
 }
 $('tabLogin').onclick = () => showAuthTab('login');
 $('tabRegister').onclick = () => showAuthTab('register');
 $('aLoginBtn').onclick = async () => {
   const phone = $('aPhone').value, pass = $('aPass').value;
-  if (!phone || !pass) { $('aLoginMsg').textContent = 'Informe o celular e a senha.'; return; }
+  if (!phone || !pass) { $('aLoginMsg').textContent = 'Informe o celular cadastrado e a senha.'; return; }
   try {
-    await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ phone, password: pass }) });
+    const r = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ phone, password: pass }) });
     $('aLoginMsg').textContent = '';
     await refreshMe();
+    if (r.must_change_password) {
+      // Entrou com a temporária: fica na gaveta para criar a nova senha.
+      openAccount();
+      $('changePassMsg').textContent = r.message || 'Crie uma nova senha para continuar.';
+      return;
+    }
     closeAccount();
   } catch (e) { $('aLoginMsg').textContent = e.message; }
+};
+$('forgotLink').onclick = () => { $('forgotPhone').value = $('aPhone').value || ''; $('forgotMsg').textContent = ''; showAuthTab('forgot'); };
+$('forgotBack').onclick = () => showAuthTab('login');
+$('forgotBtn').onclick = async () => {
+  const phone = $('forgotPhone').value.trim();
+  if (!phone) { $('forgotMsg').textContent = 'Informe o WhatsApp cadastrado.'; return; }
+  try {
+    const r = await api('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ phone }) });
+    $('forgotMsg').textContent = r.message;
+  } catch (e) {
+    $('forgotMsg').textContent = 'Se esse WhatsApp estiver cadastrado, a loja vai enviar uma senha temporária para ele.';
+  }
+};
+$('changePassBtn').onclick = async () => {
+  const nova = $('newPass').value, conf = $('newPass2').value;
+  if (!nova || nova.length < 4) { $('changePassMsg').textContent = 'Crie uma senha de ao menos 4 dígitos.'; return; }
+  if (nova !== conf) { $('changePassMsg').textContent = 'As senhas não conferem — digite a mesma senha nos dois campos.'; return; }
+  try {
+    const r = await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ new_password: nova, confirm_password: conf }) });
+    $('newPass').value = ''; $('newPass2').value = '';
+    await refreshMe();
+    $('changePassMsg').textContent = r.message || 'Senha trocada.';
+    closeAccount();
+  } catch (e) { $('changePassMsg').textContent = e.message; }
 };
 $('aRegisterBtn').onclick = async () => {
   try {
@@ -254,6 +292,10 @@ $('placeOrder').onclick = async () => {
         }
       }
       await refreshMe();
+    }
+    if (customer && customer.must_change_password) {
+      openAccount();
+      return alert('Você entrou com a senha temporária. Crie uma nova senha em Minha conta para continuar e fazer o pedido.');
     }
     const body = {
       items: Object.entries(cart).map(([id, qty]) => ({ id: Number(id), qty })),
