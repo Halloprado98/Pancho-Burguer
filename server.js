@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { pool, init } = require('./db/db');
 const { validNewPassword, pointsCashbackPercent, pointsRedemption, loginLockMinutes, verifyMercadoPagoSignature, pixPaymentMatchesOrder, receiptWidthMm } = require('./lib/pancho-rules');
-const { DEFAULT_MAX_DELIVERY_KM, matchDeliveryZone, routeDistanceKm } = require('./lib/delivery-route');
+const { matchDeliveryZone, routeDistanceKm } = require('./lib/delivery-route');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -60,7 +60,7 @@ const digits = (s) => String(s || '').replace(/\D/g, '');
 
 async function getSettings() {
   const { rows } = await pool.query('SELECT key, value FROM settings');
-  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10', receipt_width_mm: '80', max_delivery_km: String(DEFAULT_MAX_DELIVERY_KM) };
+  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10', receipt_width_mm: '80' };
   for (const r of rows) s[r.key] = r.value;
   return s;
 }
@@ -307,9 +307,11 @@ async function getZones() {
 }
 
 // Taxa pela distância de ROTA de rua (Google Maps se houver chave no
-// Render, senão OSRM/OpenStreetMap), nunca pela linha reta. Acima do teto
-// (padrão 20 km de rota) a entrega é recusada e oferece-se retirada.
-// O cliente vê só o valor da taxa — faixa e distância ficam no painel.
+// Render, senão OSRM/OpenStreetMap), nunca pela linha reta. Quem decide
+// faixas, valores e até onde entrega é o dono, nas faixas salvas no
+// painel — sem teto fixo no código. Fora da última faixa configurada,
+// a entrega é recusada e oferece-se retirada. O cliente vê só o valor
+// da taxa — faixa e distância ficam no painel.
 const OUT_OF_AREA_MESSAGE = 'Não entregamos nesse endereço. Você pode retirar o pedido no balcão da Pancho.';
 async function deliveryQuote(settings, zones, lat, lng) {
   const route = await routeDistanceKm(
@@ -317,24 +319,28 @@ async function deliveryQuote(settings, zones, lat, lng) {
     { lat: Number(lat), lng: Number(lng) }
   );
   if (!route) return { fee_cents: null, route_km: null, route_provider: null, out_of_area: false, route_failed: true };
-  const maxKm = Number(settings.max_delivery_km) || DEFAULT_MAX_DELIVERY_KM;
-  const zone = matchDeliveryZone(zones, route.km, maxKm);
+  const zone = matchDeliveryZone(zones, route.km);
   if (!zone) return { fee_cents: null, route_km: route.km, route_provider: route.provider, out_of_area: true, route_failed: false };
   return { fee_cents: zone.fee_cents, route_km: route.km, route_provider: route.provider, out_of_area: false, route_failed: false };
 }
 
 function validateZones(zones) {
   if (!Array.isArray(zones) || zones.length === 0) return 'Informe ao menos uma faixa.';
-  const sorted = [...zones].sort((a, b) => a.min_km - b.min_km);
+  const sorted = [...zones].sort((a, b) => Number(a.min_km) - Number(b.min_km));
   if (Number(sorted[0].min_km) !== 0) return 'A primeira faixa deve começar em 0 km.';
   for (let i = 0; i < sorted.length; i++) {
     const z = sorted[i];
-    if (z.max_km !== null && Number(z.max_km) <= Number(z.min_km)) return 'O km máximo deve ser maior que o km mínimo.';
-    if (Number(z.fee_cents) < 0) return 'A taxa não pode ser negativa.';
+    const min = Number(z.min_km);
+    const max = z.max_km === null || z.max_km === undefined || z.max_km === '' ? null : Number(z.max_km);
+    const fee = Number(z.fee_cents);
+    if (!Number.isFinite(min) || min < 0) return 'Confira o km inicial de todas as faixas — só números a partir de 0.';
+    if (max !== null && (!Number.isFinite(max) || max <= min)) return 'O km final de cada faixa deve ser maior que o km inicial.';
+    if (!Number.isFinite(fee) || fee < 0) return 'A taxa não pode ser negativa.';
     if (i > 0) {
       const prev = sorted[i - 1];
-      if (prev.max_km === null) return 'Só a última faixa pode ser aberta (sem limite).';
-      if (Number(z.min_km) !== Number(prev.max_km)) return 'As faixas devem ser contínuas: cada faixa começa onde a anterior termina.';
+      const prevMax = prev.max_km === null || prev.max_km === undefined || prev.max_km === '' ? null : Number(prev.max_km);
+      if (prevMax === null) return 'Só a última faixa pode ser aberta (sem limite).';
+      if (min !== prevMax) return 'As faixas devem ser contínuas, sem buraco nem sobreposição: cada faixa começa onde a anterior termina.';
     }
   }
   return null;
@@ -1469,13 +1475,8 @@ app.post('/api/admin/zones', requireAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/settings', requireAdmin, async (req, res) => {
-  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days', 'points_max_discount_percent', 'receipt_width_mm', 'max_delivery_km'];
+  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days', 'points_max_discount_percent', 'receipt_width_mm'];
   if (req.body.receipt_width_mm !== undefined) req.body.receipt_width_mm = String(receiptWidthMm(req.body.receipt_width_mm));
-  if (req.body.max_delivery_km !== undefined) {
-    const km = Number(req.body.max_delivery_km);
-    if (!Number.isFinite(km) || km <= 0 || km > 100) return res.status(400).json({ error: 'Informe o limite de entrega em km de rota (ex.: 20).' });
-    req.body.max_delivery_km = String(km);
-  }
   for (const k of allowed) {
     if (req.body[k] !== undefined) {
       await pool.query('INSERT INTO settings(key, value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value', [k, String(req.body[k])]);
@@ -1507,34 +1508,10 @@ init().then(async () => {
     }
     await pool.query("INSERT INTO settings(key, value) VALUES('points_rule_v2','true') ON CONFLICT(key) DO NOTHING");
   }
-  // Faixas até 20 km de rota: migração segura, uma única vez.
-  // - Se as faixas forem exatamente a seed antiga (0-5/5-10/10-20/20+ aberta),
-  //   troca pelo padrão novo 0-5 R$5 / 5-15 R$12 / 15-20 R$17.
-  // - Se o dono já editou (ex.: 0-5/5-15/15-20/20+ aberta), só fecha/remove a
-  //   faixa aberta acima do teto, sem mexer nos valores que ele escolheu.
-  // Depois disso o dono pode editar faixas/valores no painel normalmente;
-  // o teto de rota (max_delivery_km, padrão 20) continua valendo no cálculo.
-  const zonesFlag = await pool.query("SELECT value FROM settings WHERE key = 'delivery_zones_route_v1'");
-  if (!zonesFlag.rows.length) {
-    const zones = await getZones();
-    const isOldSeed = zones.length === 4 &&
-      zones[0].min_km === 0 && zones[0].max_km === 5 && zones[0].fee_cents === 500 &&
-      zones[1].min_km === 5 && zones[1].max_km === 10 && zones[1].fee_cents === 1200 &&
-      zones[2].min_km === 10 && zones[2].max_km === 20 && zones[2].fee_cents === 1500 &&
-      zones[3].min_km === 20 && zones[3].max_km === null;
-    if (isOldSeed) {
-      await pool.query('DELETE FROM delivery_zones');
-      for (const z of [{ min_km: 0, max_km: 5, fee_cents: 500 }, { min_km: 5, max_km: 15, fee_cents: 1200 }, { min_km: 15, max_km: 20, fee_cents: 1700 }]) {
-        await pool.query('INSERT INTO delivery_zones(min_km, max_km, fee_cents) VALUES($1,$2,$3)', [z.min_km, z.max_km, z.fee_cents]);
-      }
-    } else {
-      // Remove só faixa que começa no teto ou acima e é aberta; fecha em 20
-      // uma faixa aberta que cruza o teto, preservando a taxa do dono.
-      await pool.query('DELETE FROM delivery_zones WHERE min_km >= 20 AND max_km IS NULL');
-      await pool.query('UPDATE delivery_zones SET max_km = 20 WHERE max_km IS NULL AND min_km < 20');
-    }
-    await pool.query("INSERT INTO settings(key, value) VALUES('delivery_zones_route_v1','true') ON CONFLICT(key) DO NOTHING");
-  }
+  // Faixas de entrega são decisão do dono no painel. Nenhuma migração
+  // apaga, fecha ou recria faixa já salva: se ele quiser entregar acima
+  // de 20 km, basta adicionar faixa maior/aberta e salvar; se quiser
+  // parar em qualquer km, fecha a última faixa nesse limite.
   await expireUnpaidPixOrders().catch(() => {});
   setInterval(() => expireUnpaidPixOrders().catch(() => {}), 60000).unref();
   app.listen(PORT, () => console.log(`Pancho rodando na porta ${PORT}`));
