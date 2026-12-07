@@ -6,6 +6,7 @@ const express = require('express');
 const session = require('express-session');
 const bcrypt = require('bcryptjs');
 const path = require('path');
+const crypto = require('crypto');
 const { pool, init } = require('./db/db');
 
 const app = express();
@@ -99,7 +100,89 @@ function validateZones(zones) {
 }
 
 function waLink(phone, text) {
-  return `https://wa.me/${digits(phone)}?text=${encodeURIComponent(text)}`;
+  return `https://wa.me/${canonicalPhone(phone)}?text=${encodeURIComponent(text)}`;
+}
+
+// O login é sempre celular cadastrado + senha. Aceitamos o celular com ou
+// sem o 55 na busca, mas guardamos novos cadastros no formato 55+DDD+número.
+function canonicalPhone(phone) {
+  const d = digits(phone);
+  if ((d.length === 10 || d.length === 11) && !d.startsWith('55')) return '55' + d;
+  return d;
+}
+function phoneVariants(phone) {
+  const d = digits(phone);
+  const c = canonicalPhone(phone);
+  return [...new Set([d, c, c.startsWith('55') ? c.slice(2) : c].filter(Boolean))];
+}
+async function findCustomerByPhone(phone) {
+  const variants = phoneVariants(phone);
+  if (!variants.length) return null;
+  const { rows } = await pool.query('SELECT * FROM customers WHERE phone = ANY($1) ORDER BY id LIMIT 1', [variants]);
+  return rows[0] || null;
+}
+function publicCustomer(c) {
+  if (!c) return null;
+  return {
+    id: c.id, name: c.name, phone: c.phone, street: c.street, number: c.number,
+    neighbourhood: c.neighbourhood, city: c.city, lat: c.lat, lng: c.lng,
+    must_change_password: !!c.must_change_password,
+  };
+}
+
+// Senha temporária simples de digitar (ex.: pancho + 6 dígitos), mas
+// aleatória e exclusiva daquela conta — nunca a mesma fixa para todos.
+// Guardamos só o hash; vale 30 minutos, uma única vez, e obriga a troca.
+const TEMP_PASSWORD_MINUTES = 30;
+function generateTempPassword() {
+  return 'pancho' + String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+}
+async function issueTempPassword(customer) {
+  const temp = generateTempPassword();
+  const hash = await bcrypt.hash(temp, 10);
+  const expires = new Date(Date.now() + TEMP_PASSWORD_MINUTES * 60 * 1000);
+  await pool.query(
+    `UPDATE customers
+        SET temp_password_hash = $2, temp_password_expires_at = $3,
+            temp_password_used_at = NULL, must_change_password = TRUE,
+            password_reset_requested_at = NULL
+      WHERE id = $1`,
+    [customer.id, hash, expires]
+  );
+  const message = [
+    `Olá, ${customer.name}! Aqui é da Pancho Artesanal Burguer.`,
+    '',
+    `Sua senha temporária é: ${temp}`,
+    '',
+    `Entre no site com seu celular cadastrado (${customer.phone}) e essa senha temporária. Ela vale por ${TEMP_PASSWORD_MINUTES} minutos e só pode ser usada uma vez. Ao entrar, crie uma nova senha sua para continuar.`,
+  ].join('\n');
+  return { temp, expires_at: expires, whatsapp_link: waLink(customer.phone, message), message };
+}
+
+// Envio automático futuro (opcional): se um provedor de WhatsApp/SMS for
+// contratado, aponte PASSWORD_RESET_WEBHOOK_URL para o serviço/ponte dele.
+// Sem essa variável, nada é enviado sozinho — o dono envia pelo wa.me.
+async function sendPasswordResetWebhook(customer, issued) {
+  const url = process.env.PASSWORD_RESET_WEBHOOK_URL;
+  if (!url) return false;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const headers = { 'Content-Type': 'application/json' };
+    if (process.env.PASSWORD_RESET_WEBHOOK_TOKEN) headers.Authorization = `Bearer ${process.env.PASSWORD_RESET_WEBHOOK_TOKEN}`;
+    const r = await fetch(url, {
+      method: 'POST', headers, signal: ctrl.signal,
+      body: JSON.stringify({
+        type: 'password_reset', phone: canonicalPhone(customer.phone), name: customer.name,
+        temporary_password: issued.temp, expires_at: issued.expires_at, message: issued.message,
+      }),
+    });
+    clearTimeout(t);
+    return r.ok;
+  } catch (e) {
+    console.warn('[password-reset] webhook não respondeu; solicitação fica para o dono enviar.');
+    return false;
+  }
 }
 
 const STATUS_LABEL = { new: 'Novo', preparing: 'Em montagem', out: 'Saiu para entrega', delivered: 'Entregue', cancelled: 'Cancelado' };
@@ -218,14 +301,18 @@ app.post('/api/auth/register', async (req, res) => {
   if (!name || !phone || !password || String(password).length < 4) {
     return res.status(400).json({ error: 'Informe nome, celular e uma senha de ao menos 4 dígitos.' });
   }
+  if (await findCustomerByPhone(phone)) {
+    return res.status(400).json({ error: 'Esse celular já tem cadastro — faça login ou use "Esqueci minha senha".' });
+  }
   const hash = await bcrypt.hash(String(password), 10);
   try {
     const { rows } = await pool.query(
-      'INSERT INTO customers(name, phone, password_hash, street, number, neighbourhood, city, lat, lng) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, name, phone, street, number, neighbourhood, city, lat, lng',
-      [name, digits(phone), hash, street || '', number || '', neighbourhood || '', city || 'Guaramirim', lat ?? null, lng ?? null]
+      'INSERT INTO customers(name, phone, password_hash, street, number, neighbourhood, city, lat, lng) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
+      [name, canonicalPhone(phone), hash, street || '', number || '', neighbourhood || '', city || 'Guaramirim', lat ?? null, lng ?? null]
     );
     req.session.customerId = rows[0].id;
-    res.json({ customer: rows[0] });
+    req.session.mustChangePassword = false;
+    res.json({ customer: publicCustomer(rows[0]) });
   } catch (e) {
     if (String(e.message).includes('duplicate') || e.code === '23505') {
       return res.status(400).json({ error: 'Esse celular já tem cadastro — faça login.' });
@@ -236,31 +323,136 @@ app.post('/api/auth/register', async (req, res) => {
 
 app.post('/api/auth/login', async (req, res) => {
   const { phone, password } = req.body || {};
-  const { rows } = await pool.query('SELECT * FROM customers WHERE phone = $1', [digits(phone || '')]);
-  if (!rows.length) return res.status(401).json({ error: 'Celular ou senha inválidos.' });
-  const ok = await bcrypt.compare(String(password || ''), rows[0].password_hash);
+  const customer = await findCustomerByPhone(phone || '');
+  if (!customer) return res.status(401).json({ error: 'Celular ou senha inválidos.' });
+  const given = String(password || '');
+
+  // Primeiro a temporária: se ela conferir, precisa estar válida e sem uso.
+  if (customer.temp_password_hash && await bcrypt.compare(given, customer.temp_password_hash)) {
+    const expired = !customer.temp_password_expires_at || new Date(customer.temp_password_expires_at) <= new Date();
+    if (expired || customer.temp_password_used_at) {
+      return res.status(401).json({ error: 'Essa senha temporária expirou ou já foi usada. Solicite uma nova em "Esqueci minha senha".' });
+    }
+    await pool.query(
+      'UPDATE customers SET temp_password_used_at = CURRENT_TIMESTAMP, must_change_password = TRUE WHERE id = $1',
+      [customer.id]
+    );
+    req.session.customerId = customer.id;
+    req.session.mustChangePassword = true;
+    return res.json({
+      customer: publicCustomer({ ...customer, must_change_password: true }),
+      must_change_password: true,
+      message: 'Você entrou com a senha temporária. Crie uma nova senha para continuar.',
+    });
+  }
+
+  const ok = await bcrypt.compare(given, customer.password_hash);
   if (!ok) return res.status(401).json({ error: 'Celular ou senha inválidos.' });
-  req.session.customerId = rows[0].id;
-  const { password_hash, ...c } = rows[0];
-  res.json({ customer: c });
+  // Entrou com a senha normal: qualquer temporária pendente deixa de valer.
+  if (customer.temp_password_hash || customer.must_change_password) {
+    await pool.query(
+      `UPDATE customers SET temp_password_hash = NULL, temp_password_expires_at = NULL,
+              temp_password_used_at = NULL, must_change_password = FALSE,
+              password_reset_requested_at = NULL WHERE id = $1`,
+      [customer.id]
+    );
+    customer.must_change_password = false;
+  }
+  req.session.customerId = customer.id;
+  req.session.mustChangePassword = false;
+  res.json({ customer: publicCustomer(customer), must_change_password: false });
 });
 
-app.post('/api/auth/logout', (req, res) => { req.session.customerId = null; res.json({ ok: true }); });
+// "Esqueci minha senha": registra a solicitação sem revelar se o celular
+// existe. Sem provedor automático configurado, o dono vê a solicitação na
+// aba Clientes, gera a temporária e envia pelo WhatsApp (link pronto).
+app.post('/api/auth/forgot-password', async (req, res) => {
+  const generic = {
+    ok: true,
+    message: 'Se esse WhatsApp estiver cadastrado, a loja vai enviar uma senha temporária para ele. Entre com seu celular cadastrado e a senha temporária, depois crie uma nova senha.',
+  };
+  try {
+    const customer = await findCustomerByPhone((req.body || {}).phone || '');
+    if (!customer) return res.json(generic);
+    const now = new Date();
+    const windowStart = customer.password_reset_window_start ? new Date(customer.password_reset_window_start) : null;
+    const inWindow = windowStart && (now - windowStart) < 60 * 60 * 1000;
+    const count = inWindow ? Number(customer.password_reset_request_count || 0) : 0;
+    if (count >= 3) return res.json(generic); // limite básico: 3 solicitações/hora
+    await pool.query(
+      `UPDATE customers
+          SET password_reset_requested_at = CURRENT_TIMESTAMP,
+              password_reset_window_start = $2,
+              password_reset_request_count = $3
+        WHERE id = $1`,
+      [customer.id, inWindow ? windowStart : now, count + 1]
+    );
+    if (process.env.PASSWORD_RESET_WEBHOOK_URL) {
+      const issued = await issueTempPassword(customer);
+      const sent = await sendPasswordResetWebhook(customer, issued);
+      if (!sent) {
+        // Não fingimos envio: volta a ficar visível para o dono enviar.
+        await pool.query('UPDATE customers SET password_reset_requested_at = CURRENT_TIMESTAMP WHERE id = $1', [customer.id]);
+      }
+    }
+    return res.json(generic);
+  } catch (e) {
+    console.warn('[password-reset] falha ao registrar solicitação.');
+    return res.json(generic);
+  }
+});
+
+app.post('/api/auth/change-password', async (req, res) => {
+  if (!req.session.customerId) return res.status(401).json({ error: 'Faça login.' });
+  const { new_password, confirm_password, current_password } = req.body || {};
+  if (!new_password || String(new_password).length < 4) {
+    return res.status(400).json({ error: 'Crie uma senha de ao menos 4 dígitos.' });
+  }
+  if (confirm_password !== undefined && String(confirm_password) !== String(new_password)) {
+    return res.status(400).json({ error: 'As senhas não conferem — digite a mesma senha nos dois campos.' });
+  }
+  const { rows } = await pool.query('SELECT * FROM customers WHERE id = $1', [req.session.customerId]);
+  if (!rows.length) return res.status(401).json({ error: 'Faça login.' });
+  const customer = rows[0];
+  const forced = !!customer.must_change_password || !!req.session.mustChangePassword;
+  if (!forced) {
+    const ok = current_password && await bcrypt.compare(String(current_password), customer.password_hash);
+    if (!ok) return res.status(400).json({ error: 'Informe sua senha atual para trocar a senha.' });
+  }
+  if (customer.temp_password_hash && await bcrypt.compare(String(new_password), customer.temp_password_hash)) {
+    return res.status(400).json({ error: 'Crie uma senha diferente da temporária.' });
+  }
+  const hash = await bcrypt.hash(String(new_password), 10);
+  const { rows: updated } = await pool.query(
+    `UPDATE customers
+        SET password_hash = $2, temp_password_hash = NULL,
+            temp_password_expires_at = NULL, temp_password_used_at = NULL,
+            must_change_password = FALSE, password_reset_requested_at = NULL
+      WHERE id = $1 RETURNING *`,
+    [customer.id, hash]
+  );
+  req.session.mustChangePassword = false;
+  res.json({ ok: true, customer: publicCustomer(updated[0]), message: 'Senha trocada. Agora você pode continuar e pedir normalmente.' });
+});
+
+app.post('/api/auth/logout', (req, res) => { req.session.customerId = null; req.session.mustChangePassword = false; res.json({ ok: true }); });
 
 app.get('/api/auth/me', async (req, res) => {
   if (!req.session.customerId) return res.json({ customer: null });
-  const { rows } = await pool.query('SELECT id, name, phone, street, number, neighbourhood, city, lat, lng FROM customers WHERE id = $1', [req.session.customerId]);
-  res.json({ customer: rows[0] || null });
+  const { rows } = await pool.query('SELECT * FROM customers WHERE id = $1', [req.session.customerId]);
+  if (!rows.length) return res.json({ customer: null });
+  req.session.mustChangePassword = !!rows[0].must_change_password;
+  res.json({ customer: publicCustomer(rows[0]) });
 });
 
 app.post('/api/auth/update', async (req, res) => {
   if (!req.session.customerId) return res.status(401).json({ error: 'Faça login.' });
   const { name, street, number, neighbourhood, city, lat, lng } = req.body || {};
   const { rows } = await pool.query(
-    'UPDATE customers SET name = COALESCE($2, name), street = COALESCE($3, street), number = COALESCE($4, number), neighbourhood = COALESCE($5, neighbourhood), city = COALESCE($6, city), lat = $7, lng = $8 WHERE id = $1 RETURNING id, name, phone, street, number, neighbourhood, city, lat, lng',
+    'UPDATE customers SET name = COALESCE($2, name), street = COALESCE($3, street), number = COALESCE($4, number), neighbourhood = COALESCE($5, neighbourhood), city = COALESCE($6, city), lat = $7, lng = $8 WHERE id = $1 RETURNING *',
     [req.session.customerId, name || null, street || null, number || null, neighbourhood || null, city || null, lat ?? null, lng ?? null]
   );
-  res.json({ customer: rows[0] });
+  res.json({ customer: publicCustomer(rows[0]) });
 });
 
 app.get('/api/my-orders', async (req, res) => {
@@ -322,6 +514,9 @@ app.post('/api/orders', async (req, res) => {
     if (req.session.customerId) {
       const { rows } = await pool.query('SELECT * FROM customers WHERE id = $1', [req.session.customerId]);
       customer = rows[0] || null;
+    }
+    if (customer && (customer.must_change_password || req.session.mustChangePassword)) {
+      return res.status(403).json({ error: 'Você entrou com a senha temporária. Crie uma nova senha em Minha conta para continuar e fazer o pedido.' });
     }
     const b = req.body || {};
     const name = (customer && customer.name) || b.customer_name;
@@ -399,7 +594,19 @@ app.get('/api/admin/data', requireAdmin, async (req, res) => {
   const [orders, products, customers, settings, zones] = await Promise.all([
     pool.query('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),
     pool.query('SELECT * FROM products ORDER BY category, name'),
-    pool.query('SELECT id, name, phone, street, number, neighbourhood, city, created_at FROM customers ORDER BY name'),
+    pool.query(`
+      SELECT c.id, c.name, c.phone, c.street, c.number, c.neighbourhood, c.city,
+             c.lat, c.lng, c.created_at, c.notes, c.promotion_note,
+             c.must_change_password, c.password_reset_requested_at,
+             COUNT(o.id) FILTER (WHERE o.status <> 'cancelled')::int AS orders_count,
+             COALESCE(SUM(o.total_cents) FILTER (WHERE o.status <> 'cancelled'), 0)::int AS total_spent_cents,
+             MAX(o.created_at) FILTER (WHERE o.status <> 'cancelled') AS last_order_at
+        FROM customers c
+        LEFT JOIN orders o
+          ON o.customer_id = c.id
+          OR (o.customer_id IS NULL AND o.customer_phone = c.phone)
+       GROUP BY c.id
+       ORDER BY c.name`),
     getSettings(),
     getZones(),
   ]);
@@ -437,7 +644,13 @@ app.get('/api/admin/data', requireAdmin, async (req, res) => {
   res.json({
     finance: { today_cents: today, month_cents: month, month_label: monthLabel, month_key: selMonth, months, month_orders: monthCount, avg_ticket_cents: monthCount ? Math.round(month / monthCount) : 0, total_orders: count, best_sellers: bestSellers, by_payment: byPayment },
     orders: orders.rows.map((o) => ({ ...o, items: JSON.parse(o.items_json), whatsapp_link: waLink(o.customer_phone, orderWhatsAppText(o, settings)) })),
-    products: products.rows, customers: customers.rows, settings, zones,
+    products: products.rows,
+    customers: customers.rows.map((c) => ({
+      ...c,
+      avg_ticket_cents: c.orders_count ? Math.round(c.total_spent_cents / c.orders_count) : 0,
+      password_reset_pending: !!c.password_reset_requested_at,
+    })),
+    settings, zones,
   });
 });
 
@@ -523,6 +736,81 @@ app.delete('/api/admin/products/:id', requireAdmin, async (req, res) => {
   const { rowCount } = await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
   if (!rowCount) return res.status(404).json({ error: 'Produto não encontrado.' });
   res.json({ ok: true });
+});
+
+// ---- clientes (aba Clientes do dono) ----
+app.post('/api/admin/customers', requireAdmin, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const name = String(b.name || '').trim();
+    const phone = canonicalPhone(b.phone || '');
+    if (!name || phone.length < 12) {
+      return res.status(400).json({ error: 'Informe o nome e o WhatsApp do cliente com DDD (ex.: 47 9 8888-8888).' });
+    }
+    const fields = {
+      street: String(b.street || '').trim(), number: String(b.number || '').trim(),
+      neighbourhood: String(b.neighbourhood || '').trim(), city: String(b.city || 'Guaramirim').trim() || 'Guaramirim',
+      notes: String(b.notes || ''), promotion_note: String(b.promotion_note || ''),
+    };
+    const existingByPhone = await findCustomerByPhone(phone);
+    if (b.id) {
+      const { rows: currentRows } = await pool.query('SELECT * FROM customers WHERE id = $1', [b.id]);
+      if (!currentRows.length) return res.status(404).json({ error: 'Cliente não encontrado.' });
+      if (existingByPhone && existingByPhone.id !== Number(b.id)) {
+        return res.status(400).json({ error: 'Esse WhatsApp já está cadastrado para outro cliente. Confira o número ou edite o cliente existente.' });
+      }
+      const cur = currentRows[0];
+      const addressChanged = ['street', 'number', 'neighbourhood', 'city'].some((k) => String(cur[k] || '') !== fields[k]);
+      const { rows } = await pool.query(
+        `UPDATE customers
+            SET name = $2, phone = $3, street = $4, number = $5,
+                neighbourhood = $6, city = $7, notes = $8, promotion_note = $9,
+                lat = CASE WHEN $10 THEN NULL ELSE lat END,
+                lng = CASE WHEN $10 THEN NULL ELSE lng END
+          WHERE id = $1 RETURNING *`,
+        [b.id, name, phone, fields.street, fields.number, fields.neighbourhood, fields.city, fields.notes, fields.promotion_note, addressChanged]
+      );
+      const c = rows[0];
+      return res.json({ ok: true, customer: { ...publicCustomer(c), notes: c.notes, promotion_note: c.promotion_note, created_at: c.created_at }, message: 'Cliente salvo.' });
+    }
+    if (existingByPhone) {
+      return res.status(400).json({ error: 'Esse WhatsApp já está cadastrado. Busque o cliente na lista e edite o cadastro existente.' });
+    }
+    // Cliente criado pelo dono entra com senha temporária: a senha normal
+    // nasce aleatória e inutilizável, e ele troca no 1º login.
+    const dummyHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
+    const { rows } = await pool.query(
+      `INSERT INTO customers(name, phone, password_hash, street, number, neighbourhood, city, notes, promotion_note, must_change_password)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,TRUE) RETURNING *`,
+      [name, phone, dummyHash, fields.street, fields.number, fields.neighbourhood, fields.city, fields.notes, fields.promotion_note]
+    );
+    const issued = await issueTempPassword(rows[0]);
+    return res.json({
+      ok: true,
+      customer: { ...publicCustomer(rows[0]), notes: rows[0].notes, promotion_note: rows[0].promotion_note, created_at: rows[0].created_at },
+      temp_password_whatsapp_link: issued.whatsapp_link,
+      temp_password_expires_at: issued.expires_at,
+      message: 'Cliente cadastrado. Envie a senha temporária pelo WhatsApp para ele entrar com o celular cadastrado e criar a senha dele.',
+    });
+  } catch (e) {
+    if (e.code === '23505') return res.status(400).json({ error: 'Esse WhatsApp já está cadastrado para outro cliente.' });
+    console.error('[admin customers]', e.message);
+    return res.status(500).json({ error: 'Não consegui salvar o cliente.' });
+  }
+});
+
+app.post('/api/admin/customers/:id/temp-password', requireAdmin, async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM customers WHERE id = $1', [req.params.id]);
+  if (!rows.length) return res.status(404).json({ error: 'Cliente não encontrado.' });
+  const issued = await issueTempPassword(rows[0]);
+  // Devolvemos só o link pronto do WhatsApp (a temporária vai dentro da
+  // mensagem), sem expor a senha em outro campo/log.
+  res.json({
+    ok: true,
+    whatsapp_link: issued.whatsapp_link,
+    expires_at: issued.expires_at,
+    message: 'Senha temporária gerada. Abra o WhatsApp do cliente e envie a mensagem pronta. Ela vale por 30 minutos, uma única vez, e ele troca ao entrar.',
+  });
 });
 
 app.post('/api/admin/zones', requireAdmin, async (req, res) => {
