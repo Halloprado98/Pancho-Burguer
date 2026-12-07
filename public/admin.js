@@ -1,7 +1,7 @@
 // Pancho — painel do dono
 const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const $ = (id) => document.getElementById(id);
-let data = null, stage = 'open', counterCart = {}, counterCustomer = null, counterCat = 'Todos', zonesDirty = false, productDirty = false, selMonth = '';
+let data = null, stage = 'open', counterCart = {}, counterCustomer = null, counterCat = 'Todos', zonesDirty = false, productDirty = false, selMonth = '', customerDirty = false, selectedCustomerId = null, customerQuery = '';
 
 const theme = localStorage.getItem('pancho_theme') || 'light';
 document.documentElement.setAttribute('data-theme', theme);
@@ -30,12 +30,12 @@ $('logoutBtn').onclick = async () => { await api('/api/admin/logout', { method: 
 document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => {
   document.querySelectorAll('[data-tab]').forEach((x) => x.classList.remove('active'));
   b.classList.add('active');
-  ['orders', 'finance', 'menu', 'zones', 'settings', 'counter'].forEach((t) => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+  ['orders', 'finance', 'customers', 'menu', 'zones', 'settings', 'counter'].forEach((t) => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
 }));
 
 async function load(quiet) {
   data = await api('/api/admin/data' + (selMonth ? '?month=' + encodeURIComponent(selMonth) : ''));
-  renderOrders(); renderFinance();
+  renderOrders(); renderFinance(); renderCustomers();
   // Não redesenha o cardápio enquanto o dono está editando um produto.
   if (!productDirty) renderMenu();
   // Não redesenha as faixas enquanto o dono está editando: o refresh
@@ -244,6 +244,119 @@ $('zoneSave').onclick = async () => {
     data.zones = r.zones; zonesDirty = false; renderZones();
     $('zoneMsg').textContent = 'Faixas salvas: ' + r.zones.map((z) => `${z.min_km} a ${z.max_km === null ? 'sem limite' : z.max_km + ' km'} — ${BRL(z.fee_cents)}`).join('; ') + '.';
   } catch (e) { $('zoneMsg').textContent = e.message; }
+};
+
+
+// ---- clientes ----
+const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const fmtDate = (v) => v ? new Date(v).toLocaleDateString('pt-BR') : '—';
+const fmtDateTime = (v) => v ? new Date(v).toLocaleString('pt-BR') : '—';
+const customerAddress = (c) => [c.street, c.number, c.neighbourhood, c.city].filter(Boolean).join(', ') || 'Sem endereço salvo';
+const customerOrders = (c) => (data.orders || []).filter((o) => o.customer_id === c.id || (!o.customer_id && o.customer_phone === c.phone));
+const promoWaLink = (c) => {
+  const promo = (c.promotion_note || '').trim();
+  const text = promo
+    ? `Olá, ${c.name}! Aqui é da Pancho Artesanal Burguer. Temos uma promoção para você: ${promo}`
+    : `Olá, ${c.name}! Aqui é da Pancho Artesanal Burguer. Temos uma promoção especial para você no seu próximo pedido. Quer que eu te conte?`;
+  const phone = String(c.phone || '').replace(/\D/g, '');
+  const full = (phone.length === 10 || phone.length === 11) && !phone.startsWith('55') ? '55' + phone : phone;
+  return `https://wa.me/${full}?text=${encodeURIComponent(text)}`;
+};
+function renderCustomers() {
+  if (!data || !Array.isArray(data.customers)) return;
+  const q = customerQuery.trim().toLowerCase();
+  const qDigits = q.replace(/\D/g, '');
+  const list = data.customers
+    .filter((c) => !q || c.name.toLowerCase().includes(q) || (qDigits && c.phone.includes(qDigits)))
+    .sort((a, b) => Number(!!b.password_reset_pending) - Number(!!a.password_reset_pending) || a.name.localeCompare(b.name));
+  $('customerList').innerHTML = list.map((c) => `
+    <article class="card" style="margin-bottom:12px;padding:14px">
+      <div class="row"><b>${esc(c.name)}</b><span>${c.password_reset_pending ? '<span class="badge">Senha temporária solicitada</span>' : ''}${c.must_change_password ? ' <span class="badge">Troca de senha pendente</span>' : ''}</span></div>
+      <p>${esc(c.phone)}<br>${esc(customerAddress(c))}<br><span class="note">Cadastro: ${fmtDate(c.created_at)}</span></p>
+      <p><b>${c.orders_count || 0}</b> pedido(s) · Total gasto <b>${BRL(c.total_spent_cents || 0)}</b> · Ticket médio <b>${BRL(c.avg_ticket_cents || 0)}</b><br>
+      <span class="note">Último pedido: ${fmtDate(c.last_order_at)}</span></p>
+      ${c.notes ? `<p><b>Observações:</b> ${esc(c.notes)}</p>` : ''}
+      ${c.promotion_note ? `<p><b>Promoção:</b> ${esc(c.promotion_note)}</p>` : ''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="ghost small" onclick="customerDetail(${c.id})">Detalhes / histórico</button>
+        <button type="button" class="ghost small" onclick="editCustomer(${c.id})">Editar</button>
+        <button type="button" class="small" onclick="tempPasswordCustomer(${c.id})">Gerar senha temporária</button>
+        <a class="btn ghost small" href="${promoWaLink(c)}" target="_blank" rel="noopener">Enviar promoção no WhatsApp</a>
+        <button type="button" class="ghost small" onclick="counterForCustomer(${c.id})">Pedido manual</button>
+      </div>
+    </article>`).join('') || '<p class="note">Nenhum cliente encontrado.</p>';
+  renderCustomerDetail();
+}
+function renderCustomerDetail() {
+  const c = (data.customers || []).find((x) => x.id === selectedCustomerId);
+  if (!c) { $('customerDetail').innerHTML = '<p class="note">Clique em “Detalhes / histórico” em um cliente para ver os pedidos dele.</p>'; return; }
+  const orders = customerOrders(c);
+  $('customerDetail').innerHTML = `
+    <article class="card" style="padding:14px">
+      <h3 style="margin-top:0">${esc(c.name)} — histórico</h3>
+      <p>${esc(c.phone)} — ${esc(customerAddress(c))}<br>
+      ${c.orders_count || 0} pedido(s) · ${BRL(c.total_spent_cents || 0)} no total · ticket médio ${BRL(c.avg_ticket_cents || 0)} · último pedido ${fmtDate(c.last_order_at)}</p>
+      ${orders.map((o) => `<div class="line"><span>#${o.id} — ${fmtDateTime(o.created_at)} — ${esc(o.status)}<br><span class="note">${o.items.map((i) => `${i.qty}x ${esc(i.name)}`).join(', ')}</span></span><span>${BRL(o.total_cents)}</span></div>`).join('') || '<p class="note">Esse cliente ainda não fez pedidos.</p>'}
+    </article>`;
+}
+window.customerDetail = (id) => { selectedCustomerId = id; renderCustomerDetail(); $('customerDetail').scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); };
+function resetCustomerForm() {
+  $('cuId').value = ''; $('cuName').value = ''; $('cuPhone').value = '';
+  $('cuStreet').value = ''; $('cuNumber').value = ''; $('cuNeighbourhood').value = '';
+  $('cuCity').value = 'Guaramirim'; $('cuNotes').value = ''; $('cuPromo').value = '';
+  $('customerFormTitle').textContent = 'Adicionar cliente';
+  customerDirty = false;
+}
+window.editCustomer = (id) => {
+  const c = data.customers.find((x) => x.id === id);
+  if (!c) { $('cuMsg').textContent = 'Cliente não encontrado — recarregue a página.'; return; }
+  $('cuId').value = c.id; $('cuName').value = c.name; $('cuPhone').value = c.phone;
+  $('cuStreet').value = c.street || ''; $('cuNumber').value = c.number || '';
+  $('cuNeighbourhood').value = c.neighbourhood || ''; $('cuCity').value = c.city || 'Guaramirim';
+  $('cuNotes').value = c.notes || ''; $('cuPromo').value = c.promotion_note || '';
+  $('customerFormTitle').textContent = 'Editar cliente: ' + c.name;
+  $('cuMsg').textContent = 'Editando "' + c.name + '". Para cadastrar outro cliente, clique em "Cancelar / Novo cliente".';
+  $('cuTempLink').innerHTML = '';
+  customerDirty = true;
+  $('customerFormTitle').scrollIntoView?.({ behavior: 'smooth' });
+};
+window.tempPasswordCustomer = async (id) => {
+  const c = data.customers.find((x) => x.id === id);
+  if (!c) return;
+  if (!confirm(`Gerar uma nova senha temporária para ${c.name}? A anterior deixa de valer.`)) return;
+  try {
+    const r = await api(`/api/admin/customers/${id}/temp-password`, { method: 'POST' });
+    $('cuMsg').textContent = r.message;
+    $('cuTempLink').innerHTML = `<a class="btn" href="${r.whatsapp_link}" target="_blank" rel="noopener">Enviar senha temporária no WhatsApp de ${esc(c.name)}</a>`;
+    $('cuTempLink').scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    load(true);
+  } catch (e) { $('cuMsg').textContent = 'Não consegui gerar: ' + e.message; }
+};
+window.counterForCustomer = (id) => {
+  document.querySelector('[data-tab="counter"]').click();
+  cPick(id);
+};
+$('customerSearch').oninput = () => { customerQuery = $('customerSearch').value; renderCustomers(); };
+['cuName', 'cuPhone', 'cuStreet', 'cuNumber', 'cuNeighbourhood', 'cuCity', 'cuNotes', 'cuPromo'].forEach((id) => $(id).addEventListener('input', () => { customerDirty = true; }));
+$('cuCancel').onclick = () => { resetCustomerForm(); $('cuMsg').textContent = 'Formulário limpo — pronto para adicionar um cliente novo.'; $('cuTempLink').innerHTML = ''; };
+$('cuSave').onclick = async () => {
+  try {
+    const r = await api('/api/admin/customers', { method: 'POST', body: JSON.stringify({
+      id: $('cuId').value ? Number($('cuId').value) : undefined,
+      name: $('cuName').value, phone: $('cuPhone').value,
+      street: $('cuStreet').value, number: $('cuNumber').value,
+      neighbourhood: $('cuNeighbourhood').value, city: $('cuCity').value,
+      notes: $('cuNotes').value, promotion_note: $('cuPromo').value,
+    }) });
+    $('cuMsg').textContent = r.message || 'Cliente salvo.';
+    $('cuTempLink').innerHTML = r.temp_password_whatsapp_link
+      ? `<a class="btn" href="${r.temp_password_whatsapp_link}" target="_blank" rel="noopener">Enviar senha temporária no WhatsApp do cliente</a>`
+      : '';
+    const savedId = r.customer && r.customer.id;
+    resetCustomerForm();
+    if (savedId) selectedCustomerId = savedId;
+    await load(true);
+  } catch (e) { $('cuMsg').textContent = 'Não consegui salvar: ' + e.message; }
 };
 
 function renderSettings() {
