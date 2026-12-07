@@ -24,14 +24,16 @@ WhatsApp (47) 98849-3651 — Ter a Dom, a partir das 18h.
 - **Taxa de entrega automática** — pela localização do aparelho ou pelo
   endereço (com geocodificação); o cliente nunca escolhe a faixa. Sem
   localização, o pedido entra com taxa "a combinar no WhatsApp".
-- **Pagamentos** — Pix (a chave aparece no checkout; o pedido só vai para
-  preparo depois que o dono toca em "Confirmar Pix recebido"; a comanda sai
-  com "PAGO COM PIX ✓"), dinheiro com troco calculado (valor menor que o
+- **Pagamentos** — Pix automático via Mercado Pago quando o token da Pancho
+  estiver no Render (QR Code/copia-e-cola no site, webhook libera sozinho);
+  sem token, fallback manual com a chave Pix e confirmação do dono no painel.
+  O pedido só vai para preparo com Pix confirmado; a comanda sai com
+  "PAGO COM PIX ✓". Dinheiro com troco calculado (valor menor que o
   total é recusado) e cartão na maquininha na entrega/retirada. Não há
   cartão online — fica para depois, com gateway.
 - **Painel do dono (`/admin`, link no rodapé da loja)** — quadro de pedidos
   por etapa (Novos, Em montagem, Saiu para entrega, Finalizados), com
-  atualização a cada 15 s; comanda térmica de 80 mm para imprimir
+  atualização a cada 15 s; comanda térmica de 58 mm ou 80 mm para imprimir
   (`/receipt/:id`); botão "Avisar o cliente no WhatsApp" em cada etapa;
   pedido de balcão buscando cliente já cadastrado; financeiro (faturamento
   do dia e do mês, ticket médio, mais vendidos, por forma de pagamento);
@@ -104,24 +106,24 @@ test/smoke.js        Teste de fumaça (API + fluxo de pedido)
 render.yaml          Blueprint do Render
 ```
 
-## Confirmação automática do Pix — por que ainda é manual
+## Pix automático via Mercado Pago (pronto para ativar)
 
-Não dá para confirmar Pix automaticamente só mandando o comprovante para o
-WhatsApp e "aceitando" por lá: o WhatsApp comum não avisa o sistema quando um
-pagamento caiu, e ler o comprovante (imagem/PDF) não prova que o dinheiro
-entrou na conta. Confirmação automática precisa de um **gateway de pagamento
-com webhook**:
+O código já cria a cobrança Pix no Mercado Pago, mostra QR Code e
+copia-e-cola no site, recebe o webhook, confere o pagamento na API e libera
+o pedido sem WhatsApp e sem toque do dono. Pix não pago expira e cancela
+automaticamente (padrão: 30 minutos, mínimo aceito pela API do Mercado Pago).
 
-- **Opção recomendada: Mercado Pago (Pix).** Criar conta Mercado Pago da
-  Pancho, gerar as credenciais (Access Token) no painel de desenvolvedores e
-  integrar a API de Pix: o sistema cria a cobrança Pix, mostra o QR Code ao
-  cliente, e o Mercado Pago chama um webhook do site quando o pagamento é
-  aprovado — aí o pedido é liberado para preparo sozinho.
-- **Alternativa:** receber o comprovante no pedido (upload) e o dono confirmar
-  em 1 toque — esse fluxo já existe hoje ("Confirmar Pix recebido") e continua
-  sendo o caminho até o gateway ser integrado.
-- **Não fazer:** "ler" o WhatsApp ou o extrato do banco por fora — não há API
-  oficial do WhatsApp comum para isso e não há acesso automático ao banco.
+Para ativar, a Pancho precisa de conta Mercado Pago com chave Pix cadastrada
+e uma aplicação em "Suas integrações". Cole somente no Render, nunca no chat:
+
+- `MERCADO_PAGO_ACCESS_TOKEN`
+- `MERCADO_PAGO_WEBHOOK_SECRET` (segredo gerado ao configurar o webhook)
+- Webhook no Mercado Pago: `https://panchoburguer.onrender.com/api/webhooks/mercadopago`
+  com o evento de pagamentos (`payment`).
+
+Sem o token, o site mantém o fallback honesto: chave Pix manual da loja e
+confirmação do dono no painel. Comprovante no WhatsApp comum não confirma
+pagamento sozinho.
 
 ## Sessões
 
@@ -181,8 +183,7 @@ caminho do cliente. A temporária continua no painel só como emergência.
   Cliente novo do Google completa WhatsApp e endereço na primeira vez.
   Cliente antigo com o mesmo e-mail é vinculado sem duplicar, preservando
   pedidos, endereço e pontos.
-- **Menu lateral** (botão ☰ Menu): Home, Cardápio, Carrinho/Sacola, Taxa de
-  entrega, Localização, Ligar, WhatsApp, Meus pedidos, Minha conta e
+- **Menu lateral** (botão ☰ Menu): Home, Cardápio, Carrinho/Sacola, Localização, Ligar, WhatsApp, Meus pedidos, Minha conta e
   Programa de pontos, com aberto/fechado, endereço, funcionamento e
   pagamento. Endereço usado: R. Bonifácio Valer, 20, Bananal do Sul,
   Guaramirim/SC, CEP 89275-090 (não o endereço antigo do Deeliv).
@@ -192,8 +193,9 @@ caminho do cliente. A temporária continua no painel só como emergência.
   entram Bebidas/Cervejas/Drinks/Porções automaticamente.
 - **Programa de pontos**: desativado por padrão. O dono ativa e configura
   em Ajustes (pontos por real, valor do ponto, mínimo para resgatar,
-  validade). Padrão sugerido ao ativar: 1 ponto por real, 1 ponto = R$ 0,05,
-  mínimo de 100 pontos. Pontos entram quando o pedido é entregue, uma única
+  validade e teto por pedido). Padrão sugerido ao ativar: 1 ponto por real,
+  1 ponto = R$ 0,02 (2% de cashback), mínimo de 200 pontos, validade de
+  180 dias e desconto máximo de 10% do subtotal por pedido. Pontos entram quando o pedido é entregue, uma única
   vez; cancelamento estorna resgate e ganho. O desconto sai do subtotal,
   sem a taxa de entrega, e aparece na sacola, no pedido, na comanda e no
   painel. A aba Clientes mostra o saldo e permite ajuste manual registrado.
