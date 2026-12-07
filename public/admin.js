@@ -94,6 +94,14 @@ function renderFinance() {
     <div class="stat">Pedidos no total (não cancelados)<b>${f.total_orders}</b></div>`;
   $('best').innerHTML = f.best_sellers.map((b) => `<div class="line"><span>${b.name}</span><span>${b.qty} vendidos</span></div>`).join('') || '<p class="note">Sem vendas ainda.</p>';
   $('byPay').innerHTML = Object.entries(f.by_payment).map(([k, v]) => `<div class="line"><span>${k === 'pix' ? 'Pix' : k === 'cash' ? 'Dinheiro' : 'Cartão na maquininha'}</span><span>${BRL(v)}</span></div>`).join('') || '<p class="note">Sem vendas ainda.</p>';
+  const monthQ = '?month=' + encodeURIComponent(f.month_key);
+  if ($('exportOrders')) $('exportOrders').href = '/api/admin/export/orders.csv' + monthQ;
+  if ($('exportFinance')) $('exportFinance').href = '/api/admin/export/finance.csv' + monthQ;
+  const ex = data.exceptions || { counts: [], recent: [], repeat_customers: [] };
+  if ($('exceptions')) $('exceptions').innerHTML =
+    (ex.counts.length ? ex.counts.map((c) => `<div class="line"><span>${c.label}</span><span>${c.count}</span></div>`).join('') : '<p class="note">Nenhuma exceção registrada ainda.</p>')
+    + (ex.repeat_customers.length ? '<h4>Clientes reincidentes em exceções</h4>' + ex.repeat_customers.map((c) => `<div class="line"><span>${c.phone}</span><span>${c.count} ocorrências</span></div>`).join('') : '')
+    + (ex.recent.length ? '<h4>Últimas ocorrências</h4>' + ex.recent.slice(0, 15).map((e) => `<div class="line"><span>${e.label}${e.order_id ? ' — pedido #' + e.order_id : ''}<br><span class="note">${e.details || ''}</span></span><span>${new Date(e.created_at).toLocaleString('pt-BR')}</span></div>`).join('') : '');
 }
 
 function setPhotoPreview(src) {
@@ -135,7 +143,7 @@ $('pImg').addEventListener('input', () => { const v = $('pImg').value.trim(); se
 function resetProductForm() {
   $('pId').value = ''; $('pName').value = ''; $('pDesc').value = ''; $('pCat').value = '';
   $('pPrice').value = ''; $('pImg').value = ''; $('pImgFile').value = ''; setPhotoPreview('');
-  $('pFrom').checked = false; $('pActive').checked = true; $('pTurbine').checked = false;
+  $('pFrom').checked = false; $('pActive').checked = true; $('pTurbine').checked = false; $('pStock').value = ''; $('pSoldOutToday').checked = false;
   $('pFormTitle').textContent = 'Adicionar produto';
   productDirty = false;
 }
@@ -143,7 +151,7 @@ function renderMenu() {
   $('catsList').innerHTML = [...new Set(data.products.map((p) => p.category))].map((c) => `<option value="${c}">`).join('');
   $('menuList').innerHTML = data.products.map((p) => `
     <div class="line"><span><b>${p.name}</b> — ${p.category}<br><span class="note">${p.description}</span></span>
-    <span>${p.turbine ? '<span class="badge">Turbine</span> ' : ''}${BRL(p.price_cents)} <button class="ghost small" type="button" onclick="editProduct(${p.id})">Editar</button>
+    <span>${p.turbine ? '<span class="badge">Turbine</span> ' : ''}${!p.active ? '<span class="badge">Inativo</span> ' : ''}${p.stock_quantity !== null && p.stock_quantity !== undefined ? `<span class="badge">Estoque: ${p.stock_quantity}</span> ` : ''}${p.sold_out_date && String(p.sold_out_date).slice(0,10) === new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) ? '<span class="badge">Esgotado hoje</span> ' : ''}${BRL(p.price_cents)} <button class="ghost small" type="button" onclick="editProduct(${p.id})">Editar</button>
     <button class="ghost small" type="button" onclick="delProduct(${p.id})">Remover</button></span></div>`).join('');
 }
 window.editProduct = (id) => {
@@ -151,7 +159,7 @@ window.editProduct = (id) => {
   if (!p) { $('pMsg').textContent = 'Produto não encontrado — recarregue a página.'; return; }
   $('pId').value = p.id; $('pName').value = p.name; $('pDesc').value = p.description; $('pCat').value = p.category;
   $('pPrice').value = (p.price_cents / 100).toFixed(2); $('pImg').value = p.image_key || ''; $('pImgFile').value = ''; setPhotoPreview(p.image_key || '');
-  $('pFrom').checked = p.price_from; $('pActive').checked = p.active; $('pTurbine').checked = !!p.turbine;
+  $('pFrom').checked = p.price_from; $('pActive').checked = p.active; $('pTurbine').checked = !!p.turbine; $('pStock').value = p.stock_quantity ?? ''; $('pSoldOutToday').checked = !!p.sold_out_date && String(p.sold_out_date).slice(0,10) === new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
   $('pFormTitle').textContent = 'Editar produto: ' + p.name;
   $('pMsg').textContent = 'Editando "' + p.name + '" — altere o que quiser e clique em "Salvar produto". Para voltar a adicionar um produto novo, clique em "Cancelar / Novo produto".';
   productDirty = true;
@@ -172,7 +180,7 @@ $('pSave').onclick = async () => {
     const r = await api('/api/admin/products', { method: 'POST', body: JSON.stringify({
       id: $('pId').value ? Number($('pId').value) : undefined, name: $('pName').value, description: $('pDesc').value,
       category: $('pCat').value, price_cents: Math.round(Number($('pPrice').value) * 100),
-      price_from: $('pFrom').checked, active: $('pActive').checked, image_key: $('pImg').value, turbine: $('pTurbine').checked,
+      price_from: $('pFrom').checked, active: $('pActive').checked, image_key: $('pImg').value, turbine: $('pTurbine').checked, stock_quantity: $('pStock').value === '' ? null : Number($('pStock').value), sold_out_today: $('pSoldOutToday').checked,
     }) });
     $('pMsg').textContent = `Produto "${r.product.name}" salvo.`;
     resetProductForm();
@@ -182,7 +190,7 @@ $('pSave').onclick = async () => {
 $('pCancel').onclick = () => { resetProductForm(); $('pMsg').textContent = 'Formulário limpo — pronto para adicionar um produto novo.'; };
 // Qualquer digitação no formulário do produto impede o refresh de 15 s de
 // redesenhar a lista e atrapalhar a edição.
-['pName', 'pDesc', 'pCat', 'pPrice', 'pImg'].forEach((id) => $(id).addEventListener('input', () => { productDirty = true; }));
+['pName', 'pDesc', 'pCat', 'pPrice', 'pImg', 'pStock'].forEach((id) => $(id).addEventListener('input', () => { productDirty = true; }));
 
 function renderZones() {
   $('zoneList').innerHTML = data.zones.map((z, i) => `
@@ -386,6 +394,18 @@ function renderSettings() {
     : 'Rota de rua via OSRM/OpenStreetMap (sem chave, uso leve com cache). Para volume real, configure GOOGLE_MAPS_API_KEY no Render.';
   if (!document.activeElement || document.activeElement.id !== 'sReceiptWidth') $('sReceiptWidth').value = String(s.receipt_width_mm || '80');
   $('sReceiptTest').href = `/receipt/test?width=${$('sReceiptWidth').value}`;
+  if ($('readinessList')) $('readinessList').innerHTML = (data.readiness || []).map((r) => `<div class="line"><span>${r.done ? '✓' : '○'} ${r.label}<br><span class="note">${r.hint || ''}</span></span><span>${r.done ? 'Pronto' : 'Pendente'}</span></div>`).join('');
+  const activeId = document.activeElement && document.activeElement.id;
+  if (!['sPrepMinutes','sMinOrder','sMinOrderFar','sMinOrderFarKm'].includes(activeId)) {
+    $('sPrepMinutes').value = s.prep_minutes ?? 25;
+    $('sMinOrder').value = ((Number(s.min_order_cents) || 0) / 100).toFixed(2);
+    $('sMinOrderFar').value = ((Number(s.min_order_far_cents) || 0) / 100).toFixed(2);
+    $('sMinOrderFarKm').value = s.min_order_far_km ?? 15;
+  }
+  $('sShopPointConfirmed').checked = String(s.shop_point_confirmed) === 'true';
+  $('sPhotosReal').checked = String(s.photos_real_confirmed) === 'true';
+  $('sDomainConfigured').checked = String(s.domain_configured) === 'true';
+  $('sHostingPaid').checked = String(s.hosting_paid) === 'true';
   if (document.activeElement && document.activeElement.id && document.activeElement.id.startsWith('sPoints')) return;
   $('sPointsEnabled').checked = String(s.points_enabled) === 'true';
   $('sPointsPerReal').value = s.points_per_real ?? 1;
@@ -415,6 +435,14 @@ $('sSave').onclick = async () => {
     points_validity_days: $('sPointsValidity').value,
     points_max_discount_percent: $('sPointsMaxPercent').value,
     receipt_width_mm: $('sReceiptWidth').value,
+    prep_minutes: $('sPrepMinutes').value,
+    min_order_cents: Math.round(Number($('sMinOrder').value || 0) * 100),
+    min_order_far_cents: Math.round(Number($('sMinOrderFar').value || 0) * 100),
+    min_order_far_km: $('sMinOrderFarKm').value,
+    shop_point_confirmed: $('sShopPointConfirmed').checked ? 'true' : 'false',
+    photos_real_confirmed: $('sPhotosReal').checked ? 'true' : 'false',
+    domain_configured: $('sDomainConfigured').checked ? 'true' : 'false',
+    hosting_paid: $('sHostingPaid').checked ? 'true' : 'false',
   }) });
   $('sMsg').textContent = 'Ajustes salvos.';
 };
@@ -428,11 +456,17 @@ function renderCounterCats() {
 }
 function renderCounterItems() {
   const list = data.products.filter((p) => (counterCat === 'Todos' || p.category === counterCat));
-  $('cItems').innerHTML = list.map((p) => `<div class="line"><span>${p.name} — ${BRL(p.price_cents)}</span><span><button class="ghost small" type="button" onclick="cAdd(${p.id})">+ Adicionar</button> ${counterCart[p.id] || 0}</span></div>`).join('');
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const unavailable = (p) => !p.active || (p.sold_out_date && String(p.sold_out_date).slice(0,10) === today) || (p.stock_quantity !== null && p.stock_quantity !== undefined && Number(p.stock_quantity) <= 0);
+  $('cItems').innerHTML = list.map((p) => `<div class="line"><span>${p.name} — ${BRL(p.price_cents)}${unavailable(p) ? ' <span class="badge">Esgotado</span>' : p.stock_quantity !== null && p.stock_quantity !== undefined ? ` <span class="note">(estoque ${p.stock_quantity})</span>` : ''}</span><span><button class="ghost small" type="button" ${unavailable(p) ? 'disabled' : ''} onclick="cAdd(${p.id})">+ Adicionar</button> ${counterCart[p.id] || 0}</span></div>`).join('');
   const total = Object.entries(counterCart).reduce((a, [id, q]) => a + data.products.find((x) => x.id === Number(id)).price_cents * q, 0);
   $('cTotal').textContent = BRL(total);
 }
-window.cAdd = (id) => { counterCart[id] = (counterCart[id] || 0) + 1; renderCounterItems(); };
+window.cAdd = (id) => {
+  const p = data.products.find((x) => x.id === Number(id));
+  if (p && p.stock_quantity !== null && p.stock_quantity !== undefined && (counterCart[id] || 0) + 1 > Number(p.stock_quantity)) { alert(`Só restam ${p.stock_quantity} desse item.`); return; }
+  counterCart[id] = (counterCart[id] || 0) + 1; renderCounterItems();
+};
 $('cSearch').oninput = () => {
   const q = $('cSearch').value.toLowerCase();
   const hits = q ? data.customers.filter((c) => (c.name + ' ' + c.phone).toLowerCase().includes(q)).slice(0, 5) : [];
