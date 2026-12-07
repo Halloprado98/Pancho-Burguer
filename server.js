@@ -627,30 +627,70 @@ app.get('/api/auth/me', async (req, res) => {
 });
 
 app.post('/api/auth/update', async (req, res) => {
-  if (!req.session.customerId) return res.status(401).json({ error: 'Faça login.' });
-  const { name, phone, email, street, number, neighbourhood, city, lat, lng } = req.body || {};
+  if (!req.session.customerId) return res.status(401).json({ error: 'Faça login para editar seu perfil.' });
+  const body = req.body || {};
+  // Só o próprio cadastro da sessão pode ser editado — qualquer id vindo
+  // do navegador é ignorado.
+  const { rows: currentRows } = await pool.query('SELECT * FROM customers WHERE id = $1', [req.session.customerId]);
+  if (!currentRows.length) return res.status(401).json({ error: 'Faça login para editar seu perfil.' });
+  const current = currentRows[0];
+  const clean = (v) => String(v ?? '').trim();
+  const name = clean(body.name ?? current.name);
+  const phoneRaw = clean(body.phone ?? current.phone);
+  const street = clean(body.street ?? current.street);
+  const number = clean(body.number ?? current.number);
+  const neighbourhood = clean(body.neighbourhood ?? current.neighbourhood);
+  const city = clean(body.city ?? current.city) || 'Guaramirim';
+  if (!name) return res.status(400).json({ error: 'Informe seu nome.' });
+  const phone = canonicalPhone(phoneRaw);
+  if (phone.length < 12 || phone.length > 13) {
+    return res.status(400).json({ error: 'Informe um celular/WhatsApp válido com DDD.' });
+  }
+  if (!street || !number || !neighbourhood || !city) {
+    return res.status(400).json({ error: 'Informe rua, número, bairro e cidade do endereço.' });
+  }
+  // E-mail: conta Google não troca pelo site. Conta e-mail/senha pode
+  // trocar, com validação e sem duplicar outro cliente. Campo vazio
+  // mantém o e-mail atual.
+  let email = current.email || null;
+  if (body.email !== undefined && clean(body.email)) {
+    const wanted = normEmail(body.email);
+    if (current.google_sub && wanted !== normEmail(current.email)) {
+      return res.status(400).json({ error: 'O e-mail de quem entra com o Google não pode ser trocado por aqui.' });
+    }
+    if (!validEmail(wanted)) return res.status(400).json({ error: 'Informe um e-mail válido.' });
+    email = wanted;
+  }
   try {
-    if (phone) {
-      const other = await findCustomerByPhone(phone);
-      if (other && other.id !== req.session.customerId) return res.status(400).json({ error: 'Esse celular já está em outra conta.' });
+    const otherPhone = await findCustomerByPhone(phone);
+    if (otherPhone && otherPhone.id !== current.id) {
+      return res.status(400).json({ error: 'Esse WhatsApp já está cadastrado em outra conta. Confira o número ou faça login com ele.' });
     }
     if (email) {
-      if (!validEmail(email)) return res.status(400).json({ error: 'Informe um e-mail válido.' });
-      const other = await findCustomerByEmail(email);
-      if (other && other.id !== req.session.customerId) return res.status(400).json({ error: 'Esse e-mail já está em outra conta.' });
+      const otherEmail = await findCustomerByEmail(email);
+      if (otherEmail && otherEmail.id !== current.id) {
+        return res.status(400).json({ error: 'Esse e-mail já está cadastrado em outra conta.' });
+      }
+    }
+    const addressChanged = [street, number, neighbourhood, city].join('|').toLowerCase() !==
+      [current.street || '', current.number || '', current.neighbourhood || '', current.city || ''].join('|').toLowerCase();
+    // Endereço novo invalida as coordenadas antigas, para a taxa ser
+    // recalculada pelo endereço novo. Coordenadas novas só são aceitas
+    // se vierem explicitamente e forem números válidos.
+    let lat = current.lat, lng = current.lng;
+    if (addressChanged) { lat = null; lng = null; }
+    if (body.lat != null && body.lng != null && Number.isFinite(Number(body.lat)) && Number.isFinite(Number(body.lng))) {
+      lat = Number(body.lat); lng = Number(body.lng);
     }
     const { rows } = await pool.query(
-      `UPDATE customers SET name = COALESCE($2, name),
-              phone = COALESCE($3, phone), email = COALESCE($4, email),
-              street = COALESCE($5, street), number = COALESCE($6, number),
-              neighbourhood = COALESCE($7, neighbourhood), city = COALESCE($8, city),
+      `UPDATE customers SET name = $2, phone = $3, email = $4,
+              street = $5, number = $6, neighbourhood = $7, city = $8,
               lat = $9, lng = $10 WHERE id = $1 RETURNING *`,
-      [req.session.customerId, name || null, phone ? canonicalPhone(phone) : null,
-       email ? normEmail(email) : null, street ?? null, number ?? null,
-       neighbourhood ?? null, city || null, lat ?? null, lng ?? null]);
-    res.json({ customer: publicCustomer({ ...rows[0], points_balance: await pointsBalance(rows[0].id) }) });
+      [current.id, name, phone, email, street, number, neighbourhood, city, lat, lng]);
+    res.json({ ok: true, message: 'Perfil atualizado. O endereço novo vale para os próximos pedidos.',
+      customer: publicCustomer({ ...rows[0], points_balance: await pointsBalance(rows[0].id) }) });
   } catch (e) {
-    if (e.code === '23505') return res.status(400).json({ error: 'Celular ou e-mail já cadastrado em outra conta.' });
+    if (e.code === '23505') return res.status(400).json({ error: 'Esse WhatsApp ou e-mail já está cadastrado em outra conta.' });
     throw e;
   }
 });
