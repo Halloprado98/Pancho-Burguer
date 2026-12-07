@@ -65,9 +65,85 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 
 async function getSettings() {
   const { rows } = await pool.query('SELECT key, value FROM settings');
-  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h' };
+  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '5', points_min_redeem: '100', points_validity_days: '0' };
   for (const r of rows) s[r.key] = r.value;
   return s;
+}
+
+// ---------- Google / e-mail / pontos ----------
+const appBaseUrl = (req) => (process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+const googleConfigured = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+const googleRedirectUri = (req) => process.env.GOOGLE_REDIRECT_URI || `${appBaseUrl(req)}/auth/google/callback`;
+const emailConfigured = () => !!(process.env.EMAIL_API_KEY && process.env.EMAIL_FROM);
+const normEmail = (e) => String(e || '').trim().toLowerCase();
+const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail(e));
+async function findCustomerByEmail(email) {
+  if (!validEmail(email)) return null;
+  const { rows } = await pool.query('SELECT * FROM customers WHERE LOWER(email) = $1 ORDER BY id LIMIT 1', [normEmail(email)]);
+  return rows[0] || null;
+}
+function pointsConfig(settings) {
+  return {
+    enabled: String(settings.points_enabled) === 'true',
+    per_real: Math.max(0, Number(settings.points_per_real) || 0),
+    discount_cents_per_point: Math.max(0, Math.round(Number(settings.points_discount_cents_per_point) || 0)),
+    min_redeem: Math.max(0, Math.round(Number(settings.points_min_redeem) || 0)),
+    validity_days: Math.max(0, Math.round(Number(settings.points_validity_days) || 0)),
+  };
+}
+async function pointsBalance(customerId) {
+  if (!customerId) return 0;
+  const { rows } = await pool.query(
+    `SELECT COALESCE(SUM(points),0)::int AS bal FROM points_ledger
+      WHERE customer_id=$1 AND (expires_at IS NULL OR expires_at > NOW() OR points < 0)`, [customerId]);
+  return Math.max(0, rows[0].bal || 0);
+}
+async function awardPointsForOrder(order) {
+  if (!order.customer_id) return;
+  const cfg = pointsConfig(await getSettings());
+  if (!cfg.enabled || cfg.per_real <= 0) return;
+  const base = Math.max(0, order.subtotal_cents - (order.points_discount_cents || 0));
+  const earned = Math.floor((base / 100) * cfg.per_real);
+  if (earned <= 0) return;
+  const expires = cfg.validity_days > 0 ? new Date(Date.now() + cfg.validity_days * 86400000) : null;
+  const { rowCount } = await pool.query(
+    `INSERT INTO points_ledger(customer_id, order_id, points, type, note, expires_at)
+     VALUES($1,$2,$3,'earn',$4,$5) ON CONFLICT DO NOTHING`,
+    [order.customer_id, order.id, earned, `Pontos do pedido #${order.id}`, expires]);
+  if (rowCount) await pool.query('UPDATE orders SET points_earned=$2 WHERE id=$1', [order.id, earned]);
+}
+async function reversePointsForCancel(order) {
+  if (!order.customer_id) return;
+  if (order.points_redeemed > 0) {
+    await pool.query(`INSERT INTO points_ledger(customer_id, order_id, points, type, note)
+      VALUES($1,$2,$3,'refund',$4) ON CONFLICT DO NOTHING`,
+      [order.customer_id, order.id, order.points_redeemed, `Estorno de pontos do pedido cancelado #${order.id}`]);
+  }
+  if (order.points_earned > 0) {
+    await pool.query(`INSERT INTO points_ledger(customer_id, order_id, points, type, note)
+      VALUES($1,$2,$3,'reversal',$4) ON CONFLICT DO NOTHING`,
+      [order.customer_id, order.id, -order.points_earned, `Cancelamento dos pontos do pedido #${order.id}`]);
+  }
+}
+async function sendEmail(to, subject, html, text) {
+  if (!emailConfigured()) return false;
+  const provider = String(process.env.EMAIL_PROVIDER || 'resend').toLowerCase();
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    let r;
+    if (provider === 'brevo') {
+      r = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', signal: ctrl.signal,
+        headers: { 'Content-Type': 'application/json', 'api-key': process.env.EMAIL_API_KEY },
+        body: JSON.stringify({ sender: { email: process.env.EMAIL_FROM, name: 'Pancho Artesanal Burguer' }, to: [{ email: to }], subject, htmlContent: html, textContent: text }) });
+    } else {
+      r = await fetch('https://api.resend.com/emails', { method: 'POST', signal: ctrl.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.EMAIL_API_KEY}` },
+        body: JSON.stringify({ from: process.env.EMAIL_FROM, to: [to], subject, html, text }) });
+    }
+    if (!r.ok) console.warn('[email] provedor recusou o envio, status', r.status);
+    return r.ok;
+  } catch (e) { console.warn('[email] falha ao enviar'); return false; }
+  finally { clearTimeout(t); }
 }
 
 async function getZones() {
@@ -124,7 +200,10 @@ async function findCustomerByPhone(phone) {
 function publicCustomer(c) {
   if (!c) return null;
   return {
-    id: c.id, name: c.name, phone: c.phone, street: c.street, number: c.number,
+    id: c.id, name: c.name, phone: c.phone || '', email: c.email || '', google_linked: !!c.google_sub,
+    profile_complete: !!(c.phone && c.street && c.number),
+    points_balance: c.points_balance ?? null,
+    street: c.street, number: c.number,
     neighbourhood: c.neighbourhood, city: c.city, lat: c.lat, lng: c.lng,
     must_change_password: !!c.must_change_password,
   };
@@ -195,6 +274,7 @@ function orderWhatsAppText(order, settings) {
     '',
     items,
     `Subtotal: ${BRL(order.subtotal_cents)}`,
+    ...(order.points_discount_cents ? [`Desconto de pontos (${order.points_redeemed} pontos): -${BRL(order.points_discount_cents)}`] : []),
     order.delivery_fee_cents === null || order.delivery_fee_cents === undefined
       ? 'Taxa de entrega: a combinar no WhatsApp'
       : `Taxa de entrega: ${BRL(order.delivery_fee_cents)}`,
@@ -248,7 +328,7 @@ async function geocodeAddress(address) {
 // ---------- storefront API ----------
 app.get('/api/storefront', async (req, res) => {
   const [products, zones, settings] = await Promise.all([
-    pool.query('SELECT id, name, description, price_cents, category, price_from, active, image_key FROM products WHERE active = TRUE ORDER BY category, name'),
+    pool.query('SELECT id, name, description, price_cents, category, price_from, active, image_key, turbine FROM products WHERE active = TRUE ORDER BY category, name'),
     getZones(),
     getSettings(),
   ]);
@@ -262,6 +342,9 @@ app.get('/api/storefront', async (req, res) => {
     shop_lng: Number(settings.shop_lng),
     address: settings.address,
     hours: settings.hours,
+    google_enabled: googleConfigured(),
+    email_recovery_enabled: emailConfigured(),
+    points: pointsConfig(settings),
   });
 });
 
@@ -297,18 +380,22 @@ app.get('/api/geocode', async (req, res) => {
 
 // ---------- customer auth ----------
 app.post('/api/auth/register', async (req, res) => {
-  const { name, phone, password, street, number, neighbourhood, city, lat, lng } = req.body || {};
+  const { name, phone, email, password, street, number, neighbourhood, city, lat, lng } = req.body || {};
   if (!name || !phone || !password || String(password).length < 4) {
     return res.status(400).json({ error: 'Informe nome, celular e uma senha de ao menos 4 dígitos.' });
   }
+  if (email && !validEmail(email)) return res.status(400).json({ error: 'Informe um e-mail válido.' });
   if (await findCustomerByPhone(phone)) {
     return res.status(400).json({ error: 'Esse celular já tem cadastro — faça login ou use "Esqueci minha senha".' });
+  }
+  if (email && await findCustomerByEmail(email)) {
+    return res.status(400).json({ error: 'Esse e-mail já tem cadastro — faça login ou recupere a senha.' });
   }
   const hash = await bcrypt.hash(String(password), 10);
   try {
     const { rows } = await pool.query(
-      'INSERT INTO customers(name, phone, password_hash, street, number, neighbourhood, city, lat, lng) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
-      [name, canonicalPhone(phone), hash, street || '', number || '', neighbourhood || '', city || 'Guaramirim', lat ?? null, lng ?? null]
+      'INSERT INTO customers(name, phone, email, password_hash, street, number, neighbourhood, city, lat, lng) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',
+      [name, canonicalPhone(phone), email ? normEmail(email) : null, hash, street || '', number || '', neighbourhood || '', city || 'Guaramirim', lat ?? null, lng ?? null]
     );
     req.session.customerId = rows[0].id;
     req.session.mustChangePassword = false;
@@ -322,9 +409,13 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 app.post('/api/auth/login', async (req, res) => {
-  const { phone, password } = req.body || {};
-  const customer = await findCustomerByPhone(phone || '');
-  if (!customer) return res.status(401).json({ error: 'Celular ou senha inválidos.' });
+  const { phone, email, identifier, password } = req.body || {};
+  const idf = String(identifier || email || phone || '').trim();
+  const customer = idf.includes('@') ? await findCustomerByEmail(idf) : await findCustomerByPhone(idf);
+  if (!customer) return res.status(401).json({ error: 'E-mail/celular ou senha inválidos.' });
+  if (!customer.password_hash && !customer.temp_password_hash) {
+    return res.status(401).json({ error: 'Essa conta entra com o Google. Use o botão "Entrar com Google".' });
+  }
   const given = String(password || '');
 
   // Primeiro a temporária: se ela conferir, precisa estar válida e sem uso.
@@ -347,7 +438,7 @@ app.post('/api/auth/login', async (req, res) => {
   }
 
   const ok = await bcrypt.compare(given, customer.password_hash);
-  if (!ok) return res.status(401).json({ error: 'Celular ou senha inválidos.' });
+  if (!ok) return res.status(401).json({ error: 'E-mail/celular ou senha inválidos.' });
   // Entrou com a senha normal: qualquer temporária pendente deixa de valer.
   if (customer.temp_password_hash || customer.must_change_password) {
     await pool.query(
@@ -363,42 +454,134 @@ app.post('/api/auth/login', async (req, res) => {
   res.json({ customer: publicCustomer(customer), must_change_password: false });
 });
 
-// "Esqueci minha senha": registra a solicitação sem revelar se o celular
-// existe. Sem provedor automático configurado, o dono vê a solicitação na
-// aba Clientes, gera a temporária e envia pelo WhatsApp (link pronto).
+// "Esqueci minha senha": recuperação automática por e-mail. Resposta sempre
+// genérica (não revela se o e-mail existe). Token aleatório guardado só como
+// hash SHA-256, 60 minutos, uso único. Sem provedor configurado, nada é
+// enviado e a interface avisa que a configuração está pendente.
 app.post('/api/auth/forgot-password', async (req, res) => {
+  const configured = emailConfigured();
   const generic = {
     ok: true,
-    message: 'Se esse WhatsApp estiver cadastrado, a loja vai enviar uma senha temporária para ele. Entre com seu celular cadastrado e a senha temporária, depois crie uma nova senha.',
+    email_recovery_configured: configured,
+    message: configured
+      ? 'Se esse e-mail estiver cadastrado, você vai receber um link para criar uma nova senha. Confira também a caixa de spam.'
+      : 'A recuperação automática por e-mail ainda não está configurada nesta loja. Tente entrar com o Google ou fale com a loja no WhatsApp.',
   };
   try {
-    const customer = await findCustomerByPhone((req.body || {}).phone || '');
-    if (!customer) return res.json(generic);
+    const customer = await findCustomerByEmail((req.body || {}).email || '');
+    if (!customer || !configured) return res.json(generic);
     const now = new Date();
     const windowStart = customer.password_reset_window_start ? new Date(customer.password_reset_window_start) : null;
     const inWindow = windowStart && (now - windowStart) < 60 * 60 * 1000;
     const count = inWindow ? Number(customer.password_reset_request_count || 0) : 0;
-    if (count >= 3) return res.json(generic); // limite básico: 3 solicitações/hora
+    if (count >= 3) return res.json(generic);
     await pool.query(
-      `UPDATE customers
-          SET password_reset_requested_at = CURRENT_TIMESTAMP,
-              password_reset_window_start = $2,
-              password_reset_request_count = $3
-        WHERE id = $1`,
-      [customer.id, inWindow ? windowStart : now, count + 1]
-    );
-    if (process.env.PASSWORD_RESET_WEBHOOK_URL) {
-      const issued = await issueTempPassword(customer);
-      const sent = await sendPasswordResetWebhook(customer, issued);
-      if (!sent) {
-        // Não fingimos envio: volta a ficar visível para o dono enviar.
-        await pool.query('UPDATE customers SET password_reset_requested_at = CURRENT_TIMESTAMP WHERE id = $1', [customer.id]);
-      }
-    }
+      `UPDATE customers SET password_reset_requested_at = CURRENT_TIMESTAMP,
+              password_reset_window_start = $2, password_reset_request_count = $3 WHERE id = $1`,
+      [customer.id, inWindow ? windowStart : now, count + 1]);
+    const token = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    await pool.query('INSERT INTO password_reset_tokens(customer_id, token_hash, expires_at) VALUES($1,$2,$3)',
+      [customer.id, tokenHash, new Date(Date.now() + 60 * 60 * 1000)]);
+    const link = `${appBaseUrl(req)}/?reset_token=${token}`;
+    const sent = await sendEmail(customer.email, 'Pancho Artesanal Burguer — criar nova senha',
+      `<p>Olá, ${customer.name}!</p><p>Para criar uma nova senha da sua conta na Pancho Artesanal Burguer, abra o link abaixo. Ele vale por 60 minutos e só pode ser usado uma vez.</p><p><a href="${link}">Criar nova senha</a></p><p>Se você não pediu isso, ignore este e-mail.</p>`,
+      `Olá, ${customer.name}! Para criar uma nova senha na Pancho Artesanal Burguer, abra: ${link} (vale por 60 minutos, uma única vez). Se você não pediu isso, ignore este e-mail.`);
+    if (!sent) console.warn('[password-reset] e-mail não enviado pelo provedor.');
     return res.json(generic);
   } catch (e) {
-    console.warn('[password-reset] falha ao registrar solicitação.');
+    console.warn('[password-reset] falha ao processar solicitação.');
     return res.json(generic);
+  }
+});
+
+app.post('/api/auth/reset-password', async (req, res) => {
+  const { token, new_password, confirm_password } = req.body || {};
+  if (!token) return res.status(400).json({ error: 'Link inválido. Solicite um novo em "Esqueci minha senha".' });
+  if (!new_password || String(new_password).length < 4) return res.status(400).json({ error: 'Crie uma senha de ao menos 4 dígitos.' });
+  if (confirm_password !== undefined && String(confirm_password) !== String(new_password)) {
+    return res.status(400).json({ error: 'As senhas não conferem.' });
+  }
+  const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
+  const { rows } = await pool.query(
+    'SELECT * FROM password_reset_tokens WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()', [tokenHash]);
+  if (!rows.length) return res.status(400).json({ error: 'Esse link expirou ou já foi usado. Solicite um novo em "Esqueci minha senha".' });
+  const hash = await bcrypt.hash(String(new_password), 10);
+  await pool.query(`UPDATE customers SET password_hash=$2, temp_password_hash=NULL,
+      temp_password_expires_at=NULL, temp_password_used_at=NULL, must_change_password=FALSE,
+      password_reset_requested_at=NULL WHERE id=$1`, [rows[0].customer_id, hash]);
+  await pool.query('UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE id = $1', [rows[0].id]);
+  // Derruba sessões antigas dessa conta.
+  await pool.query("DELETE FROM sessions WHERE sess->>'customerId' = $1", [String(rows[0].customer_id)]).catch(() => {});
+  res.json({ ok: true, message: 'Senha criada. Agora entre com seu e-mail e a nova senha.' });
+});
+
+// ---------- login com Google (OAuth 2.0 / OpenID Connect) ----------
+app.get('/auth/google', (req, res) => {
+  if (!googleConfigured()) return res.redirect('/?auth=google-not-configured');
+  const state = crypto.randomBytes(24).toString('hex');
+  const nonce = crypto.randomBytes(24).toString('hex');
+  req.session.googleState = state;
+  req.session.googleNonce = nonce;
+  const q = new URLSearchParams({
+    client_id: process.env.GOOGLE_CLIENT_ID,
+    redirect_uri: googleRedirectUri(req),
+    response_type: 'code',
+    scope: 'openid email profile',
+    state, nonce,
+    prompt: 'select_account',
+  });
+  res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`);
+});
+
+app.get('/auth/google/callback', async (req, res) => {
+  try {
+    if (!googleConfigured()) return res.redirect('/?auth=google-not-configured');
+    const { code, state } = req.query;
+    if (!code || !state || state !== req.session.googleState) return res.redirect('/?auth=google-error');
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code: String(code), client_id: process.env.GOOGLE_CLIENT_ID,
+        client_secret: process.env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: googleRedirectUri(req), grant_type: 'authorization_code',
+      }),
+    });
+    if (!tokenRes.ok) return res.redirect('/?auth=google-error');
+    const tokens = await tokenRes.json();
+    // Valida o ID token (audiência, validade, nonce) no endpoint do Google.
+    const infoRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(tokens.id_token || '')}`);
+    if (!infoRes.ok) return res.redirect('/?auth=google-error');
+    const info = await infoRes.json();
+    if (info.aud !== process.env.GOOGLE_CLIENT_ID) return res.redirect('/?auth=google-error');
+    if (req.session.googleNonce && info.nonce !== req.session.googleNonce) return res.redirect('/?auth=google-error');
+    if (String(info.email_verified) !== 'true' || !info.email || !info.sub) return res.redirect('/?auth=google-error');
+    const email = normEmail(info.email);
+    let { rows } = await pool.query('SELECT * FROM customers WHERE google_sub = $1 ORDER BY id LIMIT 1', [info.sub]);
+    let customer = rows[0] || await findCustomerByEmail(email);
+    if (customer) {
+      const upd = await pool.query(
+        `UPDATE customers SET google_sub = $2, email = COALESCE(NULLIF(email,''), $3),
+                name = CASE WHEN name IS NULL OR name = '' THEN $4 ELSE name END
+          WHERE id = $1 RETURNING *`,
+        [customer.id, info.sub, email, info.name || email]);
+      customer = upd.rows[0];
+    } else {
+      const ins = await pool.query(
+        `INSERT INTO customers(name, phone, email, google_sub, password_hash, street, number, neighbourhood, city)
+         VALUES($1, NULL, $2, $3, NULL, '', '', '', 'Guaramirim') RETURNING *`,
+        [info.name || email, email, info.sub]);
+      customer = ins.rows[0];
+    }
+    req.session.customerId = customer.id;
+    req.session.mustChangePassword = false;
+    req.session.googleState = null;
+    req.session.googleNonce = null;
+    const complete = !!(customer.phone && customer.street && customer.number);
+    return res.redirect(complete ? '/?auth=google-ok' : '/?auth=google-complete-profile');
+  } catch (e) {
+    console.warn('[google] falha no callback');
+    return res.redirect('/?auth=google-error');
   }
 });
 
@@ -442,17 +625,45 @@ app.get('/api/auth/me', async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM customers WHERE id = $1', [req.session.customerId]);
   if (!rows.length) return res.json({ customer: null });
   req.session.mustChangePassword = !!rows[0].must_change_password;
-  res.json({ customer: publicCustomer(rows[0]) });
+  res.json({ customer: publicCustomer({ ...rows[0], points_balance: await pointsBalance(rows[0].id) }) });
 });
 
 app.post('/api/auth/update', async (req, res) => {
   if (!req.session.customerId) return res.status(401).json({ error: 'Faça login.' });
-  const { name, street, number, neighbourhood, city, lat, lng } = req.body || {};
+  const { name, phone, email, street, number, neighbourhood, city, lat, lng } = req.body || {};
+  try {
+    if (phone) {
+      const other = await findCustomerByPhone(phone);
+      if (other && other.id !== req.session.customerId) return res.status(400).json({ error: 'Esse celular já está em outra conta.' });
+    }
+    if (email) {
+      if (!validEmail(email)) return res.status(400).json({ error: 'Informe um e-mail válido.' });
+      const other = await findCustomerByEmail(email);
+      if (other && other.id !== req.session.customerId) return res.status(400).json({ error: 'Esse e-mail já está em outra conta.' });
+    }
+    const { rows } = await pool.query(
+      `UPDATE customers SET name = COALESCE($2, name),
+              phone = COALESCE($3, phone), email = COALESCE($4, email),
+              street = COALESCE($5, street), number = COALESCE($6, number),
+              neighbourhood = COALESCE($7, neighbourhood), city = COALESCE($8, city),
+              lat = $9, lng = $10 WHERE id = $1 RETURNING *`,
+      [req.session.customerId, name || null, phone ? canonicalPhone(phone) : null,
+       email ? normEmail(email) : null, street ?? null, number ?? null,
+       neighbourhood ?? null, city || null, lat ?? null, lng ?? null]);
+    res.json({ customer: publicCustomer({ ...rows[0], points_balance: await pointsBalance(rows[0].id) }) });
+  } catch (e) {
+    if (e.code === '23505') return res.status(400).json({ error: 'Celular ou e-mail já cadastrado em outra conta.' });
+    throw e;
+  }
+});
+
+app.get('/api/my-points', async (req, res) => {
+  if (!req.session.customerId) return res.status(401).json({ error: 'Faça login.' });
+  const settings = await getSettings();
   const { rows } = await pool.query(
-    'UPDATE customers SET name = COALESCE($2, name), street = COALESCE($3, street), number = COALESCE($4, number), neighbourhood = COALESCE($5, neighbourhood), city = COALESCE($6, city), lat = $7, lng = $8 WHERE id = $1 RETURNING *',
-    [req.session.customerId, name || null, street || null, number || null, neighbourhood || null, city || null, lat ?? null, lng ?? null]
-  );
-  res.json({ customer: publicCustomer(rows[0]) });
+    'SELECT id, order_id, points, type, note, expires_at, created_at FROM points_ledger WHERE customer_id=$1 ORDER BY id DESC LIMIT 100',
+    [req.session.customerId]);
+  res.json({ balance: await pointsBalance(req.session.customerId), history: rows, points: pointsConfig(settings) });
 });
 
 app.get('/api/my-orders', async (req, res) => {
@@ -463,7 +674,7 @@ app.get('/api/my-orders', async (req, res) => {
 
 // ---------- orders ----------
 async function buildOrder(reqBody, customer) {
-  const { items, payment_method, cash_amount_cents, notes, address_text, lat, lng, delivery_type } = reqBody;
+  const { items, payment_method, cash_amount_cents, notes, address_text, lat, lng, delivery_type, use_points } = reqBody;
   if (!Array.isArray(items) || items.length === 0) throw Object.assign(new Error('Sacola vazia.'), { status: 400 });
   if (!['pix', 'cash', 'card'].includes(payment_method)) throw Object.assign(new Error('Forma de pagamento inválida.'), { status: 400 });
 
@@ -497,7 +708,19 @@ async function buildOrder(reqBody, customer) {
     }
     // no location at all -> fee stays null: "a combinar no WhatsApp", never invented
   }
-  const total = subtotal + (fee || 0);
+  // Pontos: desconto só sobre o subtotal (sem taxa), nunca total negativo.
+  let pointsDiscount = 0, pointsRedeemed = 0;
+  const cfg = pointsConfig(settings);
+  if (use_points && customer && cfg.enabled && cfg.discount_cents_per_point > 0) {
+    const balance = await pointsBalance(customer.id);
+    const wanted = use_points === true ? balance : Math.max(0, Math.round(Number(use_points) || 0));
+    const usable = Math.min(wanted, balance);
+    if (usable >= Math.max(1, cfg.min_redeem)) {
+      pointsDiscount = Math.min(subtotal, usable * cfg.discount_cents_per_point);
+      pointsRedeemed = Math.ceil(pointsDiscount / cfg.discount_cents_per_point);
+    }
+  }
+  const total = subtotal - pointsDiscount + (fee || 0);
 
   let change = null, cashAmount = null;
   if (payment_method === 'cash') {
@@ -505,7 +728,7 @@ async function buildOrder(reqBody, customer) {
     if (!cashAmount || cashAmount < total) throw Object.assign(new Error(`O valor em dinheiro (${BRL(cashAmount || 0)}) é menor que o total (${BRL(total)}).`), { status: 400 });
     change = cashAmount - total;
   }
-  return { lineItems, subtotal, fee, total, change, cashAmount, la, lo, customer, settings };
+  return { lineItems, subtotal, fee, total, change, cashAmount, la, lo, customer, settings, pointsDiscount, pointsRedeemed };
 }
 
 app.post('/api/orders', async (req, res) => {
@@ -525,15 +748,20 @@ app.post('/api/orders', async (req, res) => {
     const address = b.address_text || (customer ? [customer.street, customer.number, customer.neighbourhood, customer.city].filter(Boolean).join(', ') : '');
     const built = await buildOrder({ ...b, address_text: address, lat: b.lat ?? (customer && customer.lat), lng: b.lng ?? (customer && customer.lng) }, customer);
     const { rows } = await pool.query(
-      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
-      [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '']
+      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+      [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount, built.pointsRedeemed]
     );
     const orderId = rows[0].id;
+    if (customer && built.pointsRedeemed > 0) {
+      await pool.query(`INSERT INTO points_ledger(customer_id, order_id, points, type, note)
+        VALUES($1,$2,$3,'redeem',$4) ON CONFLICT DO NOTHING`,
+        [customer.id, orderId, -built.pointsRedeemed, `Pontos usados no pedido #${orderId}`]);
+    }
     await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [orderId, 'new']);
     const settings = built.settings;
     res.json({
-      order_id: orderId, total_cents: built.total, delivery_fee_cents: built.fee,
+      order_id: orderId, total_cents: built.total, delivery_fee_cents: built.fee, points_discount_cents: built.pointsDiscount, points_redeemed: built.pointsRedeemed,
       change_cents: built.change, pix_key: settings.pix_key, pix_name: settings.pix_name,
       whatsapp_link: waLink(settings.whatsapp, `Olá! Fiz o pedido #${orderId} na Pancho Artesanal Burguer.\nTotal: ${BRL(built.total)}${built.fee === null ? ' + taxa de entrega a combinar' : ''}\nPagamento: ${b.payment_method === 'pix' ? 'Pix' : b.payment_method === 'cash' ? `Dinheiro — vou pagar com ${BRL(built.cashAmount)} (troco de ${BRL(built.change)})` : 'Cartão na maquininha'}`),
     });
@@ -569,7 +797,7 @@ app.get('/receipt/:id', async (req, res) => {
   <p class="big">PEDIDO #${o.id} — ${STATUS_LABEL[o.status] || o.status}</p>
   <p>Cliente: ${esc(o.customer_name)} — ${esc(o.customer_phone)}<br>Endereço: ${esc(o.address_text)}${o.notes ? `<br>Obs: ${esc(o.notes)}` : ''}</p><hr>
   <table>${lines}</table><hr>
-  <p>Subtotal: ${BRL(o.subtotal_cents)}<br>Taxa de entrega: ${o.delivery_fee_cents === null ? 'a combinar no WhatsApp' : BRL(o.delivery_fee_cents)}<br><span class="big">TOTAL: ${BRL(o.total_cents)}</span></p>
+  <p>Subtotal: ${BRL(o.subtotal_cents)}<br>${o.points_discount_cents ? `Desconto de pontos (${o.points_redeemed} pontos): -${BRL(o.points_discount_cents)}<br>` : ''}Taxa de entrega: ${o.delivery_fee_cents === null ? 'a combinar no WhatsApp' : BRL(o.delivery_fee_cents)}<br><span class="big">TOTAL: ${BRL(o.total_cents)}</span></p>
   <p class="big">${payLine}</p>
   <p class="center">${new Date(o.created_at).toLocaleString('pt-BR')}</p>
   <script>window.print();</script>
@@ -595,12 +823,13 @@ app.get('/api/admin/data', requireAdmin, async (req, res) => {
     pool.query('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),
     pool.query('SELECT * FROM products ORDER BY category, name'),
     pool.query(`
-      SELECT c.id, c.name, c.phone, c.street, c.number, c.neighbourhood, c.city,
+      SELECT c.id, c.name, c.phone, c.email, c.google_sub, c.street, c.number, c.neighbourhood, c.city,
              c.lat, c.lng, c.created_at, c.notes, c.promotion_note,
              c.must_change_password, c.password_reset_requested_at,
              COUNT(o.id) FILTER (WHERE o.status <> 'cancelled')::int AS orders_count,
              COALESCE(SUM(o.total_cents) FILTER (WHERE o.status <> 'cancelled'), 0)::int AS total_spent_cents,
-             MAX(o.created_at) FILTER (WHERE o.status <> 'cancelled') AS last_order_at
+             MAX(o.created_at) FILTER (WHERE o.status <> 'cancelled') AS last_order_at,
+             GREATEST(0, COALESCE((SELECT SUM(pl.points) FROM points_ledger pl WHERE pl.customer_id = c.id AND (pl.expires_at IS NULL OR pl.expires_at > NOW() OR pl.points < 0)), 0))::int AS points_balance
         FROM customers c
         LEFT JOIN orders o
           ON o.customer_id = c.id
@@ -665,6 +894,8 @@ app.post('/api/admin/orders/:id/status', requireAdmin, async (req, res) => {
   }
   await pool.query('UPDATE orders SET status = $1 WHERE id = $2', [status, o.id]);
   await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [o.id, status]);
+  if (status === 'delivered') await awardPointsForOrder({ ...o, status });
+  if (status === 'cancelled') await reversePointsForCancel(o);
   const settings = await getSettings();
   const updated = { ...o, status };
   res.json({ ok: true, whatsapp_link: waLink(o.customer_phone, orderWhatsAppText(updated, settings)) });
@@ -698,15 +929,20 @@ app.post('/api/admin/orders', requireAdmin, async (req, res) => {
     const address = b.address_text || (customer ? [customer.street, customer.number, customer.neighbourhood, customer.city].filter(Boolean).join(', ') : '');
     let built = await buildOrder({ ...b, address_text: address, lat: b.lat ?? (customer && customer.lat), lng: b.lng ?? (customer && customer.lng) }, customer);
     if (built.fee === null && b.manual_fee_cents !== undefined && b.manual_fee_cents !== null) {
-      built = { ...built, fee: Number(b.manual_fee_cents), total: built.subtotal + Number(b.manual_fee_cents) };
+      built = { ...built, fee: Number(b.manual_fee_cents), total: built.subtotal - (built.pointsDiscount || 0) + Number(b.manual_fee_cents) };
       if (b.payment_method === 'cash' && built.cashAmount < built.total) return res.status(400).json({ error: 'O valor em dinheiro é menor que o total.' });
       if (b.payment_method === 'cash') built = { ...built, change: built.cashAmount - built.total };
     }
     const { rows } = await pool.query(
-      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
-      [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '']
+      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+      [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount || 0, built.pointsRedeemed || 0]
     );
+    if (customer && built.pointsRedeemed > 0) {
+      await pool.query(`INSERT INTO points_ledger(customer_id, order_id, points, type, note)
+        VALUES($1,$2,$3,'redeem',$4) ON CONFLICT DO NOTHING`,
+        [customer.id, rows[0].id, -built.pointsRedeemed, `Pontos usados no pedido #${rows[0].id}`]);
+    }
     await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [rows[0].id, 'new']);
     res.json({ ok: true, order_id: rows[0].id, total_cents: built.total });
   } catch (e) {
@@ -715,7 +951,7 @@ app.post('/api/admin/orders', requireAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/products', requireAdmin, async (req, res) => {
-  const { id, name, description, price_cents, category, price_from, active, image_key } = req.body || {};
+  const { id, name, description, price_cents, category, price_from, active, image_key, turbine } = req.body || {};
   if (!name || price_cents === undefined || !category) return res.status(400).json({ error: 'Informe nome, preço e categoria.' });
   const img = (image_key || '').trim() || null;
   // Foto pode ser URL (https://…) ou data URL (data:image/…) vinda do upload
@@ -724,11 +960,11 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
   if (img && !/^https?:\/\//i.test(img) && !/^data:image\/(jpeg|png|webp);base64,/i.test(img)) return res.status(400).json({ error: 'Foto inválida — use o upload do aparelho ou uma URL de imagem (https://…).' });
   if (img && img.length > 400000) return res.status(400).json({ error: 'Foto muito grande — escolha uma foto menor (o navegador reduz para até 800 px).' });
   if (id) {
-    const { rows } = await pool.query('UPDATE products SET name=$2, description=$3, price_cents=$4, category=$5, price_from=$6, active=$7, image_key=$8 WHERE id=$1 RETURNING *', [id, name, description || '', price_cents, category, !!price_from, active !== false, img]);
+    const { rows } = await pool.query('UPDATE products SET name=$2, description=$3, price_cents=$4, category=$5, price_from=$6, active=$7, image_key=$8, turbine=$9 WHERE id=$1 RETURNING *', [id, name, description || '', price_cents, category, !!price_from, active !== false, img, !!turbine]);
     if (!rows.length) return res.status(404).json({ error: 'Produto não encontrado.' });
     return res.json({ product: rows[0] });
   }
-  const { rows } = await pool.query('INSERT INTO products(name, description, price_cents, category, price_from, active, image_key) VALUES($1,$2,$3,$4,$5,TRUE,$6) RETURNING *', [name, description || '', price_cents, category, !!price_from, img]);
+  const { rows } = await pool.query('INSERT INTO products(name, description, price_cents, category, price_from, active, image_key, turbine) VALUES($1,$2,$3,$4,$5,TRUE,$6,$7) RETURNING *', [name, description || '', price_cents, category, !!price_from, img, !!turbine]);
   res.json({ product: rows[0] });
 });
 
@@ -750,7 +986,7 @@ app.post('/api/admin/customers', requireAdmin, async (req, res) => {
     const fields = {
       street: String(b.street || '').trim(), number: String(b.number || '').trim(),
       neighbourhood: String(b.neighbourhood || '').trim(), city: String(b.city || 'Guaramirim').trim() || 'Guaramirim',
-      notes: String(b.notes || ''), promotion_note: String(b.promotion_note || ''),
+      notes: String(b.notes || ''), promotion_note: String(b.promotion_note || ''), email: b.email ? normEmail(b.email) : null,
     };
     const existingByPhone = await findCustomerByPhone(phone);
     if (b.id) {
@@ -763,12 +999,12 @@ app.post('/api/admin/customers', requireAdmin, async (req, res) => {
       const addressChanged = ['street', 'number', 'neighbourhood', 'city'].some((k) => String(cur[k] || '') !== fields[k]);
       const { rows } = await pool.query(
         `UPDATE customers
-            SET name = $2, phone = $3, street = $4, number = $5,
+            SET name = $2, phone = $3, email = COALESCE($11, email), street = $4, number = $5,
                 neighbourhood = $6, city = $7, notes = $8, promotion_note = $9,
                 lat = CASE WHEN $10 THEN NULL ELSE lat END,
                 lng = CASE WHEN $10 THEN NULL ELSE lng END
           WHERE id = $1 RETURNING *`,
-        [b.id, name, phone, fields.street, fields.number, fields.neighbourhood, fields.city, fields.notes, fields.promotion_note, addressChanged]
+        [b.id, name, phone, fields.street, fields.number, fields.neighbourhood, fields.city, fields.notes, fields.promotion_note, addressChanged, fields.email]
       );
       const c = rows[0];
       return res.json({ ok: true, customer: { ...publicCustomer(c), notes: c.notes, promotion_note: c.promotion_note, created_at: c.created_at }, message: 'Cliente salvo.' });
@@ -780,9 +1016,9 @@ app.post('/api/admin/customers', requireAdmin, async (req, res) => {
     // nasce aleatória e inutilizável, e ele troca no 1º login.
     const dummyHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
     const { rows } = await pool.query(
-      `INSERT INTO customers(name, phone, password_hash, street, number, neighbourhood, city, notes, promotion_note, must_change_password)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,TRUE) RETURNING *`,
-      [name, phone, dummyHash, fields.street, fields.number, fields.neighbourhood, fields.city, fields.notes, fields.promotion_note]
+      `INSERT INTO customers(name, phone, email, password_hash, street, number, neighbourhood, city, notes, promotion_note, must_change_password)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,TRUE) RETURNING *`,
+      [name, phone, fields.email, dummyHash, fields.street, fields.number, fields.neighbourhood, fields.city, fields.notes, fields.promotion_note]
     );
     const issued = await issueTempPassword(rows[0]);
     return res.json({
@@ -813,6 +1049,18 @@ app.post('/api/admin/customers/:id/temp-password', requireAdmin, async (req, res
   });
 });
 
+app.post('/api/admin/customers/:id/points', requireAdmin, async (req, res) => {
+  const pts = Math.round(Number((req.body || {}).points) || 0);
+  if (!pts) return res.status(400).json({ error: 'Informe quantos pontos adicionar (positivo) ou retirar (negativo).' });
+  const { rows } = await pool.query('SELECT * FROM customers WHERE id = $1', [req.params.id]);
+  if (!rows.length) return res.status(404).json({ error: 'Cliente não encontrado.' });
+  const bal = await pointsBalance(rows[0].id);
+  if (bal + pts < 0) return res.status(400).json({ error: `Saldo insuficiente: o cliente tem ${bal} pontos.` });
+  await pool.query('INSERT INTO points_ledger(customer_id, points, type, note) VALUES($1,$2,$3,$4)',
+    [rows[0].id, pts, 'adjust', String((req.body || {}).note || 'Ajuste manual do dono')]);
+  res.json({ ok: true, points_balance: await pointsBalance(rows[0].id) });
+});
+
 app.post('/api/admin/zones', requireAdmin, async (req, res) => {
   const err = validateZones(req.body.zones);
   if (err) return res.status(400).json({ error: err });
@@ -824,7 +1072,7 @@ app.post('/api/admin/zones', requireAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/settings', requireAdmin, async (req, res) => {
-  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours'];
+  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days'];
   for (const k of allowed) {
     if (req.body[k] !== undefined) {
       await pool.query('INSERT INTO settings(key, value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value', [k, String(req.body[k])]);
@@ -834,6 +1082,7 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
 });
 
 // ---------- pages ----------
+app.get('/reset-password', (req, res) => res.redirect(`/?reset_token=${encodeURIComponent(req.query.token || '')}`));
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
