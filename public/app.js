@@ -49,7 +49,6 @@ async function load() {
   $('pixInfo').textContent = store.pix_key ? `(chave Pix: ${store.pix_key} — ${store.pix_name})` : '(a chave Pix é combinada no WhatsApp)';
   $('sideAddress').textContent = store.address;
   $('sideHours').textContent = store.hours;
-  $('sideZones').textContent = 'Taxas por distância: ' + store.zones.map((z) => `${z.min_km}–${z.max_km === null ? 'sem limite' : z.max_km + ' km'}: ${BRL(z.fee_cents)}`).join(' · ');
   $('sideWhats').href = `https://wa.me/${store.whatsapp}`;
   $('sideCall').href = `tel:+${store.whatsapp}`;
   updateOpenStatus();
@@ -178,6 +177,16 @@ const closeDrawer = () => $('drawer').classList.remove('open');
 const openAccount = () => { $('drawer').classList.remove('open'); $('accountDrawer').classList.add('open'); };
 const closeAccount = () => $('accountDrawer').classList.remove('open');
 $('cartBtn').onclick = openDrawer; $('closeDrawer').onclick = closeDrawer; $('closeAccount').onclick = closeAccount;
+function showOrderConfirmation(r, pay) {
+  const details = [`Total ${BRL(r.total_cents)}`];
+  if (r.change_cents) details.push(`troco de ${BRL(r.change_cents)}`);
+  if (store.pix_key && pay === 'pix') details.push(`Pix: ${store.pix_key} (${store.pix_name})`);
+  $('orderConfirmationTitle').textContent = `Pedido #${r.order_id} registrado!`;
+  $('orderConfirmationText').textContent = `Código do pedido: #${r.order_id}. ${details.join(' — ')}. Confirme pelo WhatsApp para a loja preparar seu pedido.`;
+  $('orderWhatsApp').href = r.whatsapp_link || `https://wa.me/${store.whatsapp}?text=${encodeURIComponent(`Olá! Fiz o pedido #${r.order_id} na Pancho Artesanal Burguer. Total: ${BRL(r.total_cents)}.`)}`;
+  $('orderConfirmation').classList.remove('hidden');
+}
+$('closeOrderConfirmation').onclick = () => $('orderConfirmation').classList.add('hidden');
 $('guestLoginLink').onclick = openAccount;
 $('guestSwitch').onclick = openAccount;
 const openSide = () => { $('sideDrawer').classList.add('open'); $('sideOverlay').classList.remove('hidden'); $('sideDrawer').setAttribute('aria-hidden', 'false'); $('sideMenuBtn').setAttribute('aria-expanded', 'true'); updateOpenStatus(); };
@@ -189,7 +198,7 @@ document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => {
   if (k === 'home') window.scrollTo({ top: 0, behavior: 'smooth' });
   if (k === 'menu') $('menu').scrollIntoView({ behavior: 'smooth' });
   if (k === 'cart') openDrawer();
-  if (k === 'fee' || k === 'location') { openDrawer(); $('feeInfo').textContent = store ? `Loja: ${store.address}. Taxas: ` + store.zones.map((z) => `${z.min_km}–${z.max_km === null ? 'sem limite' : z.max_km + ' km'} ${BRL(z.fee_cents)}`).join(' · ') : ''; }
+  if (k === 'location') { openDrawer(); $('feeInfo').textContent = store ? `Loja: ${store.address}. Informe seu endereço para calcular a taxa de entrega.` : ''; }
   if (k === 'orders' || k === 'account' || k === 'points') openAccount();
 }));
 if ($('usePoints')) $('usePoints').onchange = renderCart;
@@ -236,8 +245,7 @@ async function applyFee(est) {
       : 'Taxa de entrega a combinar no WhatsApp.';
   } else {
     fee = est.fee_cents;
-    const zoneTxt = est.zone_label ? ` — faixa ${est.zone_label} km` : '';
-    $('feeInfo').textContent = `Você está a ${est.distance_km} km${zoneTxt} — taxa ${BRL(fee)}.`;
+    $('feeInfo').textContent = `Taxa de entrega: ${BRL(fee)}.`;
   }
   renderCart();
 }
@@ -393,6 +401,11 @@ $('aRegisterBtn').onclick = async () => {
 $('aLogoutBtn').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); customer = null; await refreshMe(); };
 
 $('placeOrder').onclick = async () => {
+  const placeBtn = $('placeOrder');
+  if (placeBtn.disabled) return;
+  placeBtn.disabled = true;
+  const placeBtnText = placeBtn.textContent;
+  placeBtn.textContent = 'Enviando pedido…';
   try {
     const pay = document.querySelector('input[name="pay"]:checked').value;
     const dtype = document.querySelector('input[name="dtype"]:checked').value;
@@ -432,9 +445,14 @@ $('placeOrder').onclick = async () => {
     };
     const r = await api('/api/orders', { method: 'POST', body: JSON.stringify(body) });
     cart = {}; fee = null; renderCart();
-    $('orderMsg').innerHTML = `Pedido #${r.order_id} registrado! Total ${BRL(r.total_cents)}${r.change_cents ? ` — troco de ${BRL(r.change_cents)}` : ''}.<br><a href="${r.whatsapp_link}" target="_blank" rel="noopener">Confirmar no WhatsApp da loja</a>${store.pix_key && pay === 'pix' ? `<br>Pix: ${store.pix_key} (${store.pix_name})` : ''}`;
+    $('orderMsg').textContent = '';
+    $('feeInfo').textContent = '';
+    closeDrawer();
+    showOrderConfirmation(r, pay);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     refreshMe();
   } catch (e) { alert(e.message); }
+  finally { placeBtn.disabled = false; placeBtn.textContent = placeBtnText; }
 };
 
 load().catch((e) => { $('menu').innerHTML = `<p>Não consegui carregar o cardápio: ${e.message}</p>`; });
