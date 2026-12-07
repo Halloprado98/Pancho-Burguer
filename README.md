@@ -8,7 +8,7 @@ Guaramirim/SC — R. Bonifácio Valer, 20, Bananal do Sul, CEP 89275-090 —
 WhatsApp (47) 98849-3651 — Ter a Dom, a partir das 18h.
 
 > **Atenção — pendências do dono antes do go-live:** as taxas de entrega
-> (hoje R$ 5 / R$ 12 / R$ 15 / R$ 30) e os preços de Chicken Burguer
+> (hoje R$ 5 até 5 km, R$ 12 até 15 km e R$ 17 até 20 km de rota; acima disso só retirada) e os preços de Chicken Burguer
 > (R$ 29,00), Orion Burguer (R$ 25,00) e Meat Dog (R$ 28,00) são os da lista
 > detalhada do cardápio; os preços promocionais (R$ 23 / R$ 19 / R$ 22)
 > ainda precisam de confirmação do dono. O ponto no mapa hoje é o centro do
@@ -21,9 +21,16 @@ WhatsApp (47) 98849-3651 — Ter a Dom, a partir das 18h.
 - **Loja (`/`)** — cardápio com 72 itens, busca e filtros por categoria,
   sacola, checkout, cadastro/login do cliente com nome, celular e endereço
   salvos, histórico e repetição de pedido.
-- **Taxa de entrega automática** — pela localização do aparelho ou pelo
-  endereço (com geocodificação); o cliente nunca escolhe a faixa. Sem
-  localização, o pedido entra com taxa "a combinar no WhatsApp".
+- **Taxa de entrega automática pela rota de rua** — distância do trajeto
+  tipo Google Maps (não linha reta), pela localização do aparelho ou pelo
+  endereço geocodificado. Faixas padrão: até 5 km R$ 5, até 15 km R$ 12,
+  até 20 km R$ 17; acima do limite (Ajustes, padrão 20 km de rota) o site
+  recusa a entrega e oferece retirada. O cliente vê só o valor da taxa,
+  sem faixa nem distância; o dono vê a rota usada no pedido. Sem chave do
+  Google (`GOOGLE_MAPS_API_KEY` no Render), usa OSRM/OpenStreetMap com
+  cache e ~1 req/s — demo de uso leve; para volume real, chave do Google
+  ou `OSRM_BASE_URL` próprio/comercial. Se a rota falhar, nenhuma taxa é
+  inventada pela linha reta: fica "a combinar" ou pede endereço melhor.
 - **Pagamentos** — Pix automático via Mercado Pago quando o token da Pancho
   estiver no Render (QR Code/copia-e-cola no site, webhook libera sozinho);
   sem token, fallback manual com a chave Pix e confirmação do dono no painel.
