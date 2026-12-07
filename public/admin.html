@@ -27,6 +27,7 @@
     <div class="tabs">
       <button type="button" data-tab="orders" class="active">Pedidos</button>
       <button type="button" data-tab="finance">Financeiro</button>
+      <button type="button" data-tab="customers">Clientes</button>
       <button type="button" data-tab="menu">Cardápio</button>
       <button type="button" data-tab="zones">Taxas de entrega</button>
       <button type="button" data-tab="settings">Ajustes</button>
@@ -46,6 +47,37 @@
       <div class="two" id="finance"></div>
       <h3>Mais vendidos</h3><div id="best"></div>
       <h3>Por forma de pagamento</h3><div id="byPay"></div>
+    </div>
+
+    <div id="tab-customers" class="hidden">
+      <h3>Clientes cadastrados</h3>
+      <p class="note">Veja quem já pediu, quanto gastou e o histórico. Para recuperar a senha de um cliente, gere a senha temporária e envie pelo WhatsApp — ele entra com o celular cadastrado + a temporária e troca a senha ao entrar.</p>
+      <label>Buscar cliente</label>
+      <input id="customerSearch" placeholder="Nome ou WhatsApp">
+      <div id="customerList" style="margin-top:12px"></div>
+      <div id="customerDetail" style="margin-top:16px"></div>
+
+      <h3 id="customerFormTitle" style="margin-top:24px">Adicionar cliente</h3>
+      <input type="hidden" id="cuId">
+      <div class="two">
+        <div>
+          <label>Nome</label><input id="cuName">
+          <label>WhatsApp (com DDD)</label><input id="cuPhone" placeholder="(47) 9 8888-8888">
+          <label>Rua</label><input id="cuStreet">
+          <label>Número</label><input id="cuNumber">
+        </div>
+        <div>
+          <label>Bairro</label><input id="cuNeighbourhood">
+          <label>Cidade</label><input id="cuCity" value="Guaramirim">
+          <label>Observações do cliente</label><textarea id="cuNotes" rows="2" placeholder="Ex.: gosta sem cebola, pede toda sexta…"></textarea>
+          <label>Promoção personalizada</label><textarea id="cuPromo" rows="2" placeholder="Ex.: 10% no próximo pedido, frete grátis no sábado…"></textarea>
+        </div>
+      </div>
+      <p class="note">Cliente novo criado aqui recebe uma senha temporária pelo WhatsApp para entrar com o celular cadastrado e criar a senha dele. A promoção fica anotada aqui e pode ser enviada pelo WhatsApp; ela não é descontada automaticamente no pedido.</p>
+      <p style="margin-top:12px"><button id="cuSave" type="button">Salvar cliente</button>
+      <button id="cuCancel" type="button" class="ghost">Cancelar / Novo cliente</button></p>
+      <p id="cuMsg" class="note"></p>
+      <p id="cuTempLink"></p>
     </div>
 
     <div id="tab-menu" class="hidden">
