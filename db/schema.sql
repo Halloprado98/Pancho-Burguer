@@ -132,3 +132,7 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   locked_until TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Taxa por rota de rua e teto de entrega (2026-12-07)
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_route_km DOUBLE PRECISION;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_route_provider TEXT;
