@@ -48,6 +48,14 @@
       <strong id="orderConfirmationTitle"></strong>
       <p id="orderConfirmationText" class="note"></p>
     </div>
+    <div id="pixPaymentBox" class="pix-payment hidden">
+      <img id="pixQrImg" alt="QR Code do Pix" class="hidden">
+      <label>Pix copia e cola</label>
+      <textarea id="pixCopyCode" rows="3" readonly></textarea>
+      <p><button id="pixCopyBtn" type="button" class="ghost small">Copiar código Pix</button>
+      <a id="pixTicketLink" class="btn ghost small hidden" href="#" target="_blank" rel="noopener">Abrir pagamento</a></p>
+      <p id="pixStatusText" class="note"></p>
+    </div>
     <a id="orderWhatsApp" class="btn" href="https://wa.me/5547988493651" target="_blank" rel="noopener">Confirmar no WhatsApp</a>
     <button id="closeOrderConfirmation" class="ghost small close-x" type="button" aria-label="Fechar confirmação do pedido">✕</button>
   </section>
@@ -117,13 +125,18 @@
     <label>Nome</label><input id="fName" autocomplete="name">
     <label>Celular (WhatsApp)</label><input id="fPhone" placeholder="(47) 9 8849-3651" autocomplete="tel">
     <label>E-mail</label><input id="fEmail" type="email" placeholder="voce@email.com" autocomplete="email">
-    <label>Senha</label><input id="fPass" type="password" placeholder="mín. 4 dígitos" autocomplete="current-password">
+    <label>Senha</label><input id="fPass" type="password" placeholder="Sua senha (conta nova: mín. 8 caracteres)" autocomplete="current-password">
     <p class="note">Se já tem conta, digite sua senha — entramos com ela. Se é a primeira vez, criamos sua conta com esses dados e o endereço fica salvo.</p>
     <p><button id="guestLoginLink" type="button" class="ghost small">Já tenho conta — Entrar</button></p>
   </div>
 
   <h3>Pagamento</h3>
   <label class="radio"><input type="radio" name="pay" value="pix" checked> Pix <span id="pixInfo" class="note"></span></label>
+  <div id="pixEmailBox" class="hidden">
+    <label>E-mail para a cobrança Pix</label>
+    <input id="pixEmail" type="email" placeholder="voce@email.com" autocomplete="email">
+    <p class="note">O QR Code aparece aqui no site e a confirmação é automática.</p>
+  </div>
   <label class="radio"><input type="radio" name="pay" value="cash"> Dinheiro (com troco)</label>
   <div id="cashBox" class="hidden">
     <label>Você vai pagar com quanto?</label>
@@ -171,7 +184,7 @@
     <div id="paneReset" class="hidden">
       <h3>Criar nova senha</h3>
       <p class="note">Digite a nova senha da sua conta.</p>
-      <label>Nova senha (mín. 4 dígitos)</label><input id="resetPass" type="password" autocomplete="new-password">
+      <label>Nova senha (mín. 8 caracteres)</label><input id="resetPass" type="password" autocomplete="new-password">
       <label>Repita a nova senha</label><input id="resetPass2" type="password" autocomplete="new-password">
       <p style="margin-top:12px"><button id="resetBtn" type="button" style="width:100%">Salvar nova senha</button></p>
       <p id="resetMsg" class="note"></p>
@@ -180,7 +193,7 @@
       <label>Nome</label><input id="rName" autocomplete="name">
       <label>E-mail</label><input id="rEmail" type="email" placeholder="voce@email.com" autocomplete="email">
       <label>Celular (WhatsApp)</label><input id="rPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
-      <label>Senha (mín. 4 dígitos)</label><input id="rPass" type="password" autocomplete="new-password">
+      <label>Senha (mín. 8 caracteres)</label><input id="rPass" type="password" autocomplete="new-password">
       <label>Rua</label><input id="rStreet" autocomplete="street-address">
       <label>Número</label><input id="rNumber">
       <label>Bairro</label><input id="rNeighbourhood">
@@ -195,7 +208,7 @@
     <div id="changePassBox" class="auth-card hidden">
       <h3>Crie uma nova senha</h3>
       <p class="note">Você entrou com a senha temporária. Para continuar e fazer pedidos, crie agora uma senha sua.</p>
-      <label>Nova senha (mín. 4 dígitos)</label><input id="newPass" type="password" autocomplete="new-password">
+      <label>Nova senha (mín. 8 caracteres)</label><input id="newPass" type="password" autocomplete="new-password">
       <label>Repita a nova senha</label><input id="newPass2" type="password" autocomplete="new-password">
       <p style="margin-top:12px"><button id="changePassBtn" type="button" style="width:100%">Trocar senha e continuar</button></p>
       <p id="changePassMsg" class="note"></p>
