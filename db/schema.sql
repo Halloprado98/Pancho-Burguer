@@ -42,6 +42,19 @@ CREATE TABLE IF NOT EXISTS customers (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Clientes: observações/promoção do dono e recuperação de senha.
+-- A senha temporária nunca é guardada em texto puro: só o hash, com
+-- expiração curta, uso único e troca obrigatória no primeiro login.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS promotion_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS temp_password_hash TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS temp_password_expires_at TIMESTAMP;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS temp_password_used_at TIMESTAMP;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS password_reset_requested_at TIMESTAMP;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS password_reset_window_start TIMESTAMP;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS password_reset_request_count INTEGER NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS orders (
   id SERIAL PRIMARY KEY,
   customer_id INTEGER REFERENCES customers(id),
