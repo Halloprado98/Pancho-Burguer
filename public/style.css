@@ -140,3 +140,5 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 .pix-payment{flex-basis:100%;border-top:1px dashed var(--line);padding-top:12px}
 .pix-payment img{width:220px;max-width:80vw;height:auto;display:block;margin:0 auto 10px;background:#fff;padding:8px;border-radius:10px}
 .pix-payment textarea{width:100%;box-sizing:border-box}
+
+.card.sold-out{opacity:.72}.card.sold-out .card-img{filter:grayscale(.7)}button:disabled{opacity:.55;cursor:not-allowed}
