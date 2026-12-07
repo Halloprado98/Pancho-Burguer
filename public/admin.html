@@ -113,8 +113,16 @@
     <div id="tab-settings" class="hidden">
       <h3>Ajustes da loja</h3>
       <label>WhatsApp da loja (só números, com DDD e 55)</label><input id="sWhatsapp">
-      <label>Chave Pix</label><input id="sPixKey">
-      <label>Nome do titular do Pix</label><input id="sPixName">
+      <h3 style="margin-top:24px">Pix automático (Mercado Pago)</h3>
+      <p id="sMercadoPagoStatus" class="note">Verificando configuração…</p>
+      <p class="note">Para ativar: conta Mercado Pago da Pancho com chave Pix cadastrada e aplicação criada. Cole o Access Token e o segredo do webhook somente nas variáveis do Render (MERCADO_PAGO_ACCESS_TOKEN e MERCADO_PAGO_WEBHOOK_SECRET), nunca no chat. Webhook: https://panchoburguer.onrender.com/api/webhooks/mercadopago</p>
+      <label>Chave Pix manual (fallback sem Mercado Pago)</label><input id="sPixKey">
+      <label>Nome do titular do Pix manual</label><input id="sPixName">
+      <h3 style="margin-top:24px">Impressora da comanda</h3>
+      <label>Largura do papel</label>
+      <select id="sReceiptWidth"><option value="58">58 mm</option><option value="80">80 mm</option></select>
+      <p class="note">Não sabemos o modelo da impressora da loja. Imprima a comanda de teste na máquina real e ajuste 58/80 conforme o papel.</p>
+      <p><a id="sReceiptTest" class="btn ghost" href="/receipt/test?width=80" target="_blank" rel="noopener">Imprimir comanda de teste</a></p>
       <label>Latitude da loja</label><input id="sLat">
       <label>Longitude da loja</label><input id="sLng">
       <label>Endereço</label><input id="sAddress">
@@ -126,6 +134,8 @@
       <label>Valor de desconto por ponto (R$)</label><input id="sPointsValue" type="number" step="0.01" min="0">
       <label>Mínimo de pontos para resgatar</label><input id="sPointsMin" type="number" step="1" min="0">
       <label>Validade dos pontos em dias (0 = não vencem)</label><input id="sPointsValidity" type="number" step="1" min="0">
+      <label>Desconto máximo por pedido (% do subtotal)</label><input id="sPointsMaxPercent" type="number" step="1" min="0" max="100">
+      <p id="sPointsEquivalence" class="note"></p>
       <p style="margin-top:12px"><button id="sSave" type="button">Salvar ajustes</button></p>
       <p id="sMsg" class="note"></p>
     </div>
