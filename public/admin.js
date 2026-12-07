@@ -59,7 +59,7 @@ function renderOrders() {
       ${o.items.map((i) => `<div class="line"><span>${i.qty}x ${i.name}</span><span>${BRL(i.price_cents * i.qty)}</span></div>`).join('')}
       <div class="line"><span>Subtotal</span><span>${BRL(o.subtotal_cents)}</span></div>
       ${o.points_discount_cents ? `<div class="line"><span>Desconto de pontos (${o.points_redeemed} pontos)</span><span>-${BRL(o.points_discount_cents)}</span></div>` : ''}
-      <div class="line"><span>Taxa</span><span>${o.delivery_fee_cents === null ? 'a combinar no WhatsApp' : BRL(o.delivery_fee_cents)}</span></div>
+      <div class="line"><span>Taxa</span><span>${o.delivery_fee_cents === null ? 'a combinar no WhatsApp' : BRL(o.delivery_fee_cents)}${o.delivery_route_km ? ` <span class="note">(rota ${Number(o.delivery_route_km).toFixed(1).replace('.', ',')} km${o.delivery_route_provider ? ' · ' + o.delivery_route_provider : ''})</span>` : ''}</span></div>
       <div class="total"><span>Total</span><span>${BRL(o.total_cents)}</span></div>
       <p>Pagamento: ${o.payment_method === 'pix' ? (o.pix_confirmed ? '<b>PAGO COM PIX ✓</b>' : o.pix_provider === 'mercadopago' ? `Pix automático — aguardando pagamento${o.pix_expires_at ? ` até ${new Date(o.pix_expires_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}` : 'Pix manual — aguardando confirmação') : o.payment_method === 'cash' ? `Dinheiro — troco de ${BRL(o.change_cents || 0)}` : 'Cartão na maquininha'}</p>
       <p class="note">Criado: ${new Date(o.created_at).toLocaleString('pt-BR')}${o.printed_at ? ` — Comanda impressa às ${new Date(o.printed_at).toLocaleTimeString('pt-BR')}` : ''}</p>
@@ -381,6 +381,10 @@ function renderSettings() {
   $('sMercadoPagoStatus').textContent = integ.mercado_pago_configured
     ? `Pix automático ATIVO via Mercado Pago. Webhook ${integ.mercado_pago_webhook_secret_configured ? 'com segredo configurado' : 'sem segredo — configure MERCADO_PAGO_WEBHOOK_SECRET no Render'}. Pix não pago expira em ${integ.pix_expires_minutes || 30} min.`
     : 'Pix automático ainda NÃO configurado: falta a conta/aplicação Mercado Pago da Pancho e colar o token no Render. Enquanto isso vale o Pix manual abaixo.';
+  $('sMapsStatus').textContent = integ.google_maps_configured
+    ? 'Rota de rua via Google Maps ATIVA (chave configurada no Render).'
+    : 'Rota de rua via OSRM/OpenStreetMap (sem chave, uso leve com cache). Para volume real, configure GOOGLE_MAPS_API_KEY no Render.';
+  if (!document.activeElement || document.activeElement.id !== 'sMaxDeliveryKm') $('sMaxDeliveryKm').value = s.max_delivery_km ?? 20;
   if (!document.activeElement || document.activeElement.id !== 'sReceiptWidth') $('sReceiptWidth').value = String(s.receipt_width_mm || '80');
   $('sReceiptTest').href = `/receipt/test?width=${$('sReceiptWidth').value}`;
   if (document.activeElement && document.activeElement.id && document.activeElement.id.startsWith('sPoints')) return;
@@ -412,6 +416,7 @@ $('sSave').onclick = async () => {
     points_validity_days: $('sPointsValidity').value,
     points_max_discount_percent: $('sPointsMaxPercent').value,
     receipt_width_mm: $('sReceiptWidth').value,
+    max_delivery_km: $('sMaxDeliveryKm').value,
   }) });
   $('sMsg').textContent = 'Ajustes salvos.';
 };
