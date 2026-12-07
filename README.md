@@ -171,3 +171,82 @@ promoção personalizada e enviar a oferta pelo WhatsApp. A promoção **não**
 é descontada automaticamente no pedido — aplicar desconto mexeria no
 cálculo de total/Pix/troco, então ela é combinada com o cliente por
 enquanto.
+
+## Google, e-mail, menu lateral, Turbine e pontos (2026-12-07)
+
+Esta seção substitui o fluxo manual de senha temporária descrito acima como
+caminho do cliente. A temporária continua no painel só como emergência.
+
+- **Entrar com Google** e **e-mail/senha com recuperação automática**.
+  Cliente novo do Google completa WhatsApp e endereço na primeira vez.
+  Cliente antigo com o mesmo e-mail é vinculado sem duplicar, preservando
+  pedidos, endereço e pontos.
+- **Menu lateral** (botão ☰ Menu): Home, Cardápio, Carrinho/Sacola, Taxa de
+  entrega, Localização, Ligar, WhatsApp, Meus pedidos, Minha conta e
+  Programa de pontos, com aberto/fechado, endereço, funcionamento e
+  pagamento. Endereço usado: R. Bonifácio Valer, 20, Bananal do Sul,
+  Guaramirim/SC, CEP 89275-090 (não o endereço antigo do Deeliv).
+- **Turbine seu pedido** na sacola: bebidas/porções que ainda não estão na
+  sacola, com botão + sem sair da sacola. O dono pode marcar produtos
+  específicos em Cardápio → "Mostrar no Turbine seu pedido"; sem marcação,
+  entram Bebidas/Cervejas/Drinks/Porções automaticamente.
+- **Programa de pontos**: desativado por padrão. O dono ativa e configura
+  em Ajustes (pontos por real, valor do ponto, mínimo para resgatar,
+  validade). Padrão sugerido ao ativar: 1 ponto por real, 1 ponto = R$ 0,05,
+  mínimo de 100 pontos. Pontos entram quando o pedido é entregue, uma única
+  vez; cancelamento estorna resgate e ganho. O desconto sai do subtotal,
+  sem a taxa de entrega, e aparece na sacola, no pedido, na comanda e no
+  painel. A aba Clientes mostra o saldo e permite ajuste manual registrado.
+
+Sem as variáveis abaixo, o site **não quebra**: o botão do Google e a
+recuperação por e-mail mostram "ainda não configurado" e o restante
+(cardápio, pedidos, Pix, troco, painel, menu, Turbine) funciona normal.
+
+### Guia das contas — passo a passo
+
+**1) Google (login com Google)**
+
+1. Acesse console.cloud.google.com com a conta Google que vai ser dona do
+   projeto (de teste agora; do dono depois) e crie um projeto, ex.:
+   `pancho-burguer`.
+2. Em "APIs e serviços" → "Tela de consentimento OAuth": tipo Externo,
+   nome do app `Pancho Artesanal Burguer`, e-mail de suporte e de contato.
+   Salve (escopos padrão bastam: openid, e-mail, perfil).
+3. Em "APIs e serviços" → "Credenciais" → "Criar credenciais" →
+   "ID do cliente OAuth" → tipo "Aplicativo da Web", nome `Pancho site`.
+4. Em "Origens JavaScript autorizadas", adicione exatamente:
+   `https://panchoburguer.onrender.com`
+5. Em "URIs de redirecionamento autorizados", adicione exatamente:
+   `https://panchoburguer.onrender.com/auth/google/callback`
+6. Crie e copie o **Client ID** e o **Client Secret**. Não mande o Secret
+   no chat nem commite no GitHub.
+7. No Render: serviço `panchoburguer` → Environment → adicione
+   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+   `GOOGLE_REDIRECT_URI=https://panchoburguer.onrender.com/auth/google/callback`
+   e `APP_BASE_URL=https://panchoburguer.onrender.com`. Salve e aguarde o
+   redeploy. Quando o domínio próprio entrar, adicione também a origem e o
+   redirect do domínio novo no Google e atualize as variáveis.
+
+**2) E-mail (recuperação automática) — Resend**
+
+1. Crie conta em resend.com.
+2. Para enviar para qualquer cliente é preciso verificar um domínio
+   próprio (Domains → Add Domain e criar os registros DNS indicados).
+   Sem domínio verificado, o Resend só envia para o e-mail da própria
+   conta — serve para testar, não para clientes reais. Alternativa:
+   Brevo (brevo.com), que permite verificar um remetente único por e-mail;
+   nesse caso use `EMAIL_PROVIDER=brevo`.
+3. Em API Keys, crie uma chave e copie. Não mande a chave no chat.
+4. No Render → Environment, adicione `EMAIL_PROVIDER=resend` (ou `brevo`),
+   `EMAIL_API_KEY` (a chave) e `EMAIL_FROM` (remetente verificado, ex.:
+   `Pancho Artesanal Burguer <pedidos@seudominio.com.br>` no Resend, ou só
+   o e-mail verificado no Brevo). Salve e aguarde o redeploy.
+
+**3) Ordem de teste depois de configurar**
+
+1. Abrir o site, Minha conta → Entrar com Google → completar WhatsApp e
+   endereço → fazer um pedido de teste.
+2. Sair, criar conta com e-mail/senha, sair, "Esqueci minha senha",
+   abrir o link do e-mail, criar nova senha e entrar com ela.
+3. Menu lateral, Turbine na sacola e, se ativar os pontos em Ajustes,
+   entregar um pedido de teste e conferir o saldo e o resgate.
