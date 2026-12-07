@@ -1,6 +1,6 @@
 // Pancho — storefront
 const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-let store = null, cart = {}, cat = 'Todos', coords = null, fee = null, customer = null;
+let store = null, cart = {}, cat = 'Todos', coords = null, fee = null, customer = null, resetToken = null;
 
 // Ordem fixa das categorias no "Todos": hambúrgueres primeiro, drinks por último.
 const CAT_ORDER = ['Hambúrgueres', 'Combos', 'Dogs', 'Porções', 'Pastéis & Açaí', 'Bebidas', 'Cervejas', 'Drinks'];
@@ -47,6 +47,22 @@ async function load() {
   $('shopInfo').textContent = `${store.address} — ${store.hours} — WhatsApp (47) 98849-3651`;
   $('footInfo').textContent = `${store.address} — ${store.hours}`;
   $('pixInfo').textContent = store.pix_key ? `(chave Pix: ${store.pix_key} — ${store.pix_name})` : '(a chave Pix é combinada no WhatsApp)';
+  $('sideAddress').textContent = store.address;
+  $('sideHours').textContent = store.hours;
+  $('sideZones').textContent = 'Taxas por distância: ' + store.zones.map((z) => `${z.min_km}–${z.max_km === null ? 'sem limite' : z.max_km + ' km'}: ${BRL(z.fee_cents)}`).join(' · ');
+  $('sideWhats').href = `https://wa.me/${store.whatsapp}`;
+  $('sideCall').href = `tel:+${store.whatsapp}`;
+  updateOpenStatus();
+  if (!store.google_enabled) {
+    $('googleBtn').classList.add('disabled');
+    $('googleBtn').setAttribute('aria-disabled', 'true');
+    $('googleNote').textContent = 'Entrar com Google ainda não está configurado nesta loja.';
+  }
+  const params = new URLSearchParams(location.search);
+  if (params.get('reset_token')) { resetToken = params.get('reset_token'); openAccount(); showAuthTab('reset'); }
+  if (params.get('auth') === 'google-not-configured') { openAccount(); $('googleNote').textContent = 'Entrar com Google ainda não está configurado nesta loja.'; }
+  if (params.get('auth') === 'google-error') { openAccount(); $('aLoginMsg').textContent = 'Não consegui entrar com o Google. Tente de novo ou entre com e-mail e senha.'; }
+  if (params.get('auth') === 'google-complete-profile') openAccount();
   const present = CAT_ORDER.filter((c) => store.products.some((p) => p.category === c));
   const cats = ['Todos', ...present];
   $('cats').innerHTML = cats.map((c) => `<button type="button" data-cat="${c}" class="${c === cat ? 'active' : ''}">${c}</button>`).join('');
@@ -91,6 +107,40 @@ window.rmCart = (id) => { delete cart[id]; renderCart(); };
 function cartSubtotal() {
   return Object.entries(cart).reduce((a, [id, q]) => a + store.products.find((x) => x.id === Number(id)).price_cents * q, 0);
 }
+function pointsDiscount(subtotal) {
+  const cfg = store && store.points;
+  if (!cfg || !cfg.enabled || !customer || !$('usePoints') || !$('usePoints').checked) return { discount: 0, points: 0 };
+  const balance = customer.points_balance || 0;
+  if (balance < Math.max(1, cfg.min_redeem) || cfg.discount_cents_per_point <= 0) return { discount: 0, points: 0 };
+  const discount = Math.min(subtotal, balance * cfg.discount_cents_per_point);
+  return { discount, points: Math.ceil(discount / cfg.discount_cents_per_point) };
+}
+function cartTotalCents() {
+  const subtotal = cartSubtotal();
+  return subtotal - pointsDiscount(subtotal).discount + (fee || 0);
+}
+function renderTurbine() {
+  const box = $('turbineBox'); if (!box || !store) return;
+  const cats = ['Bebidas', 'Cervejas', 'Drinks', 'Porções'];
+  let list = store.products.filter((p) => p.turbine && !cart[p.id]);
+  if (!list.length) list = store.products.filter((p) => cats.includes(p.category) && !cart[p.id]);
+  list = list.slice(0, 8);
+  box.classList.toggle('hidden', !list.length || !Object.keys(cart).length);
+  $('turbineList').innerHTML = list.map((p) => `
+    <article class="turbine-card">
+      <img src="${imgFor(p)}" alt="" loading="lazy" onerror="this.style.display='none'">
+      <b>${p.name}</b><span class="price">${BRL(p.price_cents)}</span>
+      <button type="button" onclick="addToCart(${p.id})" aria-label="Adicionar ${p.name}">+</button>
+    </article>`).join('');
+}
+function updateOpenStatus() {
+  // Horário existente no sistema: Ter a Dom a partir das 18h (segunda fechado).
+  const now = new Date(); const day = now.getDay(); const h = now.getHours() + now.getMinutes() / 60;
+  const close = (day === 5 || day === 6) ? 24 : 23;
+  const open = day !== 1 && h >= 18 && h < close;
+  $('openStatus').textContent = open ? '● ESTAMOS ABERTOS' : '● ESTAMOS FECHADOS';
+  $('openStatus').classList.toggle('open', open);
+}
 function renderCart() {
   const n = Object.values(cart).reduce((a, b) => a + b, 0);
   $('cartCount').textContent = n;
@@ -110,10 +160,15 @@ function renderCart() {
     </div>`;
   }).join('') || '<p class="note">Sacola vazia — escolha um lanche no cardápio.</p>';
   const dtype = document.querySelector('input[name="dtype"]:checked')?.value;
+  const pd = pointsDiscount(subtotal);
   $('cartSubtotal').textContent = BRL(subtotal);
+  $('discountLine').classList.toggle('hidden', !pd.discount);
+  $('cartDiscount').textContent = pd.discount ? `-${BRL(pd.discount)} (${pd.points} pontos)` : '—';
   $('cartFee').textContent = dtype === 'pickup' ? 'Retirada — sem taxa' : fee === null ? 'a combinar no WhatsApp' : BRL(fee);
-  $('cartTotal').textContent = BRL(subtotal + (fee || 0));
-  $('cartTotalFoot').textContent = BRL(subtotal + (fee || 0));
+  $('cartTotal').textContent = BRL(subtotal - pd.discount + (fee || 0));
+  $('cartTotalFoot').textContent = BRL(subtotal - pd.discount + (fee || 0));
+  renderTurbine();
+  renderPointsBox();
   updateChange();
 }
 
@@ -125,6 +180,29 @@ const closeAccount = () => $('accountDrawer').classList.remove('open');
 $('cartBtn').onclick = openDrawer; $('closeDrawer').onclick = closeDrawer; $('closeAccount').onclick = closeAccount;
 $('guestLoginLink').onclick = openAccount;
 $('guestSwitch').onclick = openAccount;
+const openSide = () => { $('sideDrawer').classList.add('open'); $('sideOverlay').classList.remove('hidden'); $('sideDrawer').setAttribute('aria-hidden', 'false'); $('sideMenuBtn').setAttribute('aria-expanded', 'true'); updateOpenStatus(); };
+const closeSide = () => { $('sideDrawer').classList.remove('open'); $('sideOverlay').classList.add('hidden'); $('sideDrawer').setAttribute('aria-hidden', 'true'); $('sideMenuBtn').setAttribute('aria-expanded', 'false'); };
+$('sideMenuBtn').onclick = openSide; $('closeSide').onclick = closeSide; $('sideOverlay').onclick = closeSide;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSide(); closeDrawer(); closeAccount(); } });
+document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => {
+  const k = b.dataset.side; closeSide();
+  if (k === 'home') window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (k === 'menu') $('menu').scrollIntoView({ behavior: 'smooth' });
+  if (k === 'cart') openDrawer();
+  if (k === 'fee' || k === 'location') { openDrawer(); $('feeInfo').textContent = store ? `Loja: ${store.address}. Taxas: ` + store.zones.map((z) => `${z.min_km}–${z.max_km === null ? 'sem limite' : z.max_km + ' km'} ${BRL(z.fee_cents)}`).join(' · ') : ''; }
+  if (k === 'orders' || k === 'account' || k === 'points') openAccount();
+}));
+if ($('usePoints')) $('usePoints').onchange = renderCart;
+function renderPointsBox() {
+  const box = $('pointsBox'); if (!box || !store) return;
+  const cfg = store.points;
+  if (!cfg || !cfg.enabled) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  if (!customer) { $('pointsInfo').textContent = 'Entre na sua conta para ganhar e usar pontos.'; $('usePoints').disabled = true; return; }
+  const bal = customer.points_balance || 0;
+  $('usePoints').disabled = bal < Math.max(1, cfg.min_redeem);
+  $('pointsInfo').textContent = `Você tem ${bal} pontos. Mínimo para usar: ${cfg.min_redeem} pontos (${BRL(cfg.min_redeem * cfg.discount_cents_per_point)} de desconto).`;
+}
 
 document.querySelectorAll('input[name="dtype"]').forEach((r) => (r.onchange = () => {
   $('deliveryBox').style.display = r.value === 'delivery' ? '' : 'none';
@@ -137,7 +215,8 @@ document.querySelectorAll('input[name="pay"]').forEach((r) => (r.onchange = () =
 }));
 $('fCash').oninput = updateChange;
 function updateChange() {
-  const total = Object.entries(cart).reduce((a, [id, q]) => a + store.products.find((x) => x.id === Number(id)).price_cents * q, 0) + (fee || 0);
+  if (!store) return;
+  const total = cartTotalCents() / 100;
   const cash = Number($('fCash').value || 0);
   $('changeInfo').textContent = cash ? (cash >= total ? `Troco: ${BRL(Math.round((cash - total) * 100))}` : `Faltam ${BRL(Math.round((total - cash) * 100))} — o valor é menor que o total.`) : '';
 }
@@ -190,9 +269,24 @@ async function refreshMe() {
       $('changePassMsg').textContent = 'Você entrou com a senha temporária. Crie uma nova senha para continuar.';
       openAccount();
     }
+    $('completeProfileBox').classList.toggle('hidden', !!c.profile_complete);
+    if (!c.profile_complete) {
+      $('cpName').value = c.name || ''; $('cpPhone').value = c.phone || '';
+      $('cpStreet').value = c.street || ''; $('cpNumber').value = c.number || '';
+      $('cpNeighbourhood').value = c.neighbourhood || ''; $('cpCity').value = c.city || 'Guaramirim';
+      openAccount();
+    }
     $('authHello').textContent = `Olá, ${c.name}!`;
-    $('authData').textContent = `${c.phone} — ${[c.street, c.number, c.neighbourhood, c.city].filter(Boolean).join(', ') || 'sem endereço salvo'}`;
+    $('authData').textContent = `${[c.email, c.phone].filter(Boolean).join(' · ')} — ${[c.street, c.number, c.neighbourhood, c.city].filter(Boolean).join(', ') || 'sem endereço salvo'}`;
     if (c.lat) { coords = { lat: c.lat, lng: c.lng }; const est = await api('/api/estimate-delivery', { method: 'POST', body: JSON.stringify(coords) }); applyFee(est); }
+    try {
+      const mp = await api('/api/my-points');
+      customer.points_balance = mp.balance;
+      $('myPoints').innerHTML = mp.points.enabled
+        ? `<p><b>${mp.balance} pontos</b> — ${mp.points.per_real} ponto(s) por real gasto, cada ponto vale ${BRL(mp.points.discount_cents_per_point)} de desconto, mínimo de ${mp.points.min_redeem} para usar.</p>` +
+          (mp.history.map((h) => `<div class="line"><span>${h.note || h.type}</span><span>${h.points > 0 ? '+' : ''}${h.points}</span></div>`).join('') || '<p class="note">Nenhum ponto ainda — peça e ganhe pontos quando o pedido for entregue.</p>')
+        : '<p class="note">O programa de pontos ainda não foi ativado pela loja.</p>';
+    } catch (e) { $('myPoints').innerHTML = '<p class="note">Não consegui carregar seus pontos.</p>'; }
     const { orders } = await api('/api/my-orders');
     $('myOrders').innerHTML = orders.map((o) => `<div class="line"><span>#${o.id} — ${o.status} — ${BRL(o.total_cents)}</span><span>${new Date(o.created_at).toLocaleDateString('pt-BR')}</span></div>`).join('') || '<p class="note">Nenhum pedido ainda.</p>';
   } else {
@@ -215,14 +309,16 @@ function showAuthTab(which) {
   $('paneLogin').classList.toggle('hidden', which !== 'login');
   $('paneRegister').classList.toggle('hidden', which !== 'register');
   $('paneForgot').classList.toggle('hidden', which !== 'forgot');
+  $('paneReset').classList.toggle('hidden', which !== 'reset');
+  if (which === 'forgot' || which === 'reset') { $('paneLogin').classList.add('hidden'); $('paneRegister').classList.add('hidden'); }
 }
 $('tabLogin').onclick = () => showAuthTab('login');
 $('tabRegister').onclick = () => showAuthTab('register');
 $('aLoginBtn').onclick = async () => {
-  const phone = $('aPhone').value, pass = $('aPass').value;
-  if (!phone || !pass) { $('aLoginMsg').textContent = 'Informe o celular cadastrado e a senha.'; return; }
+  const identifier = $('aPhone').value.trim(), pass = $('aPass').value;
+  if (!identifier || !pass) { $('aLoginMsg').textContent = 'Informe o e-mail ou celular cadastrado e a senha.'; return; }
   try {
-    const r = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ phone, password: pass }) });
+    const r = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ identifier, password: pass }) });
     $('aLoginMsg').textContent = '';
     await refreshMe();
     if (r.must_change_password) {
@@ -234,17 +330,41 @@ $('aLoginBtn').onclick = async () => {
     closeAccount();
   } catch (e) { $('aLoginMsg').textContent = e.message; }
 };
-$('forgotLink').onclick = () => { $('forgotPhone').value = $('aPhone').value || ''; $('forgotMsg').textContent = ''; showAuthTab('forgot'); };
+$('forgotLink').onclick = () => {
+  $('forgotEmail').value = $('aPhone').value.includes('@') ? $('aPhone').value : '';
+  $('forgotMsg').textContent = store && !store.email_recovery_enabled
+    ? 'A recuperação automática por e-mail ainda não está configurada nesta loja.' : '';
+  showAuthTab('forgot');
+};
 $('forgotBack').onclick = () => showAuthTab('login');
 $('forgotBtn').onclick = async () => {
-  const phone = $('forgotPhone').value.trim();
-  if (!phone) { $('forgotMsg').textContent = 'Informe o WhatsApp cadastrado.'; return; }
+  const email = $('forgotEmail').value.trim();
+  if (!email) { $('forgotMsg').textContent = 'Informe o e-mail cadastrado.'; return; }
   try {
-    const r = await api('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ phone }) });
+    const r = await api('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
     $('forgotMsg').textContent = r.message;
   } catch (e) {
-    $('forgotMsg').textContent = 'Se esse WhatsApp estiver cadastrado, a loja vai enviar uma senha temporária para ele.';
+    $('forgotMsg').textContent = 'Se esse e-mail estiver cadastrado, você vai receber um link para criar uma nova senha.';
   }
+};
+$('resetBtn').onclick = async () => {
+  try {
+    const r = await api('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({
+      token: resetToken, new_password: $('resetPass').value, confirm_password: $('resetPass2').value }) });
+    $('resetMsg').textContent = r.message;
+    history.replaceState({}, '', '/');
+    showAuthTab('login');
+  } catch (e) { $('resetMsg').textContent = e.message; }
+};
+$('cpSave').onclick = async () => {
+  try {
+    await api('/api/auth/update', { method: 'POST', body: JSON.stringify({
+      name: $('cpName').value, phone: $('cpPhone').value, street: $('cpStreet').value,
+      number: $('cpNumber').value, neighbourhood: $('cpNeighbourhood').value, city: $('cpCity').value,
+      lat: coords?.lat, lng: coords?.lng }) });
+    $('cpMsg').textContent = 'Dados salvos.';
+    await refreshMe();
+  } catch (e) { $('cpMsg').textContent = e.message; }
 };
 $('changePassBtn').onclick = async () => {
   const nova = $('newPass').value, conf = $('newPass2').value;
@@ -261,7 +381,7 @@ $('changePassBtn').onclick = async () => {
 $('aRegisterBtn').onclick = async () => {
   try {
     await api('/api/auth/register', { method: 'POST', body: JSON.stringify({
-      name: $('rName').value, phone: $('rPhone').value, password: $('rPass').value,
+      name: $('rName').value, email: $('rEmail').value, phone: $('rPhone').value, password: $('rPass').value,
       street: $('rStreet').value, number: $('rNumber').value, neighbourhood: $('rNeighbourhood').value, city: $('rCity').value,
       lat: coords?.lat, lng: coords?.lng,
     }) });
@@ -283,7 +403,7 @@ $('placeOrder').onclick = async () => {
       } catch (loginErr) {
         try {
           await api('/api/auth/register', { method: 'POST', body: JSON.stringify({
-            name: $('fName').value, phone: $('fPhone').value, password: $('fPass').value,
+            name: $('fName').value, email: $('fEmail').value, phone: $('fPhone').value, password: $('fPass').value,
             street: $('fStreet').value, number: $('fNumber').value, neighbourhood: $('fNeighbourhood').value, city: $('fCity').value,
             lat: coords?.lat, lng: coords?.lng,
           }) });
@@ -292,6 +412,10 @@ $('placeOrder').onclick = async () => {
         }
       }
       await refreshMe();
+    }
+    if (customer && !customer.profile_complete && dtype === 'delivery' && !$('fPhone').value) {
+      openAccount();
+      return alert('Complete seu WhatsApp e endereço em Minha conta para finalizar o pedido.');
     }
     if (customer && customer.must_change_password) {
       openAccount();
@@ -304,6 +428,7 @@ $('placeOrder').onclick = async () => {
       address_text: [[$('fStreet').value, $('fNumber').value].filter(Boolean).join(' '), $('fNeighbourhood').value, $('fCity').value].filter(Boolean).join(', '),
       lat: coords?.lat, lng: coords?.lng, delivery_type: dtype,
       cash_amount_cents: pay === 'cash' ? Math.round(Number($('fCash').value || 0) * 100) : null,
+      use_points: !!($('usePoints') && $('usePoints').checked),
     };
     const r = await api('/api/orders', { method: 'POST', body: JSON.stringify(body) });
     cart = {}; fee = null; renderCart();
