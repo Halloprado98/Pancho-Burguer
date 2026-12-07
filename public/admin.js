@@ -244,7 +244,7 @@ $('zoneSave').onclick = async () => {
   try {
     const r = await api('/api/admin/zones', { method: 'POST', body: JSON.stringify({ zones: mins.map((m, i) => ({ min_km: m, max_km: maxs[i], fee_cents: fees[i] })) }) });
     data.zones = r.zones; zonesDirty = false; renderZones();
-    $('zoneMsg').textContent = 'Faixas salvas: ' + r.zones.map((z) => `${z.min_km} a ${z.max_km === null ? 'sem limite' : z.max_km + ' km'} — ${BRL(z.fee_cents)}`).join('; ') + '.';
+    $('zoneMsg').textContent = 'Faixas salvas e já valendo no site: ' + r.zones.map((z) => `${z.min_km} a ${z.max_km === null ? 'sem limite' : z.max_km + ' km'} — ${BRL(z.fee_cents)}`).join('; ') + '.';
   } catch (e) { $('zoneMsg').textContent = e.message; }
 };
 
@@ -384,7 +384,6 @@ function renderSettings() {
   $('sMapsStatus').textContent = integ.google_maps_configured
     ? 'Rota de rua via Google Maps ATIVA (chave configurada no Render).'
     : 'Rota de rua via OSRM/OpenStreetMap (sem chave, uso leve com cache). Para volume real, configure GOOGLE_MAPS_API_KEY no Render.';
-  if (!document.activeElement || document.activeElement.id !== 'sMaxDeliveryKm') $('sMaxDeliveryKm').value = s.max_delivery_km ?? 20;
   if (!document.activeElement || document.activeElement.id !== 'sReceiptWidth') $('sReceiptWidth').value = String(s.receipt_width_mm || '80');
   $('sReceiptTest').href = `/receipt/test?width=${$('sReceiptWidth').value}`;
   if (document.activeElement && document.activeElement.id && document.activeElement.id.startsWith('sPoints')) return;
@@ -416,7 +415,6 @@ $('sSave').onclick = async () => {
     points_validity_days: $('sPointsValidity').value,
     points_max_discount_percent: $('sPointsMaxPercent').value,
     receipt_width_mm: $('sReceiptWidth').value,
-    max_delivery_km: $('sMaxDeliveryKm').value,
   }) });
   $('sMsg').textContent = 'Ajustes salvos.';
 };
