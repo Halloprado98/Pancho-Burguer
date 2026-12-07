@@ -8,6 +8,7 @@
 </head>
 <body>
 <header><div class="wrap topbar">
+  <button class="ghost small" id="sideMenuBtn" type="button" aria-label="Abrir menu" aria-expanded="false">☰ Menu</button>
   <div class="brand">Pancho Artesanal Burguer<small>feito à mão, com carinho — Guaramirim/SC</small></div>
   <div class="spacer"></div>
   <button class="ghost small" id="themeBtn" type="button">Claro | Escuro</button>
@@ -15,7 +16,35 @@
   <button id="cartBtn" type="button">Sacola (<span id="cartCount">0</span>)</button>
 </div></header>
 
-<main class="wrap">
+<div id="sideOverlay" class="side-overlay hidden"></div>
+<aside class="side-drawer" id="sideDrawer" aria-label="Menu da loja" aria-hidden="true">
+  <div class="side-head">
+    <div class="brand">Pancho Artesanal Burguer<small>Guaramirim/SC</small></div>
+    <button class="ghost small close-x" id="closeSide" type="button" aria-label="Fechar menu">✕</button>
+  </div>
+  <p id="openStatus" class="open-status"></p>
+  <nav class="side-nav">
+    <button type="button" data-side="home">Home</button>
+    <button type="button" data-side="menu">Cardápio</button>
+    <button type="button" data-side="cart">Carrinho / Sacola</button>
+    <button type="button" data-side="fee">Taxa de entrega</button>
+    <button type="button" data-side="location">Localização</button>
+    <a id="sideCall" href="tel:+5547988493651">Ligar</a>
+    <a id="sideWhats" href="https://wa.me/5547988493651" target="_blank" rel="noopener">WhatsApp</a>
+    <button type="button" data-side="orders">Meus pedidos</button>
+    <button type="button" data-side="account">Minha conta</button>
+    <button type="button" data-side="points">Programa de pontos</button>
+  </nav>
+  <div class="side-info">
+    <h3>Endereço</h3><p id="sideAddress"></p>
+    <h3>Funcionamento</h3><p id="sideHours"></p>
+    <h3>Formas de pagamento</h3>
+    <p>Dinheiro, Pix, cartão de débito e cartão de crédito na maquininha (na entrega ou retirada).</p>
+    <p class="note" id="sideZones"></p>
+  </div>
+</aside>
+
+<main class="wrap" id="top">
   <section class="hero">
     <img class="hero-img" src="https://images.unsplash.com/photo-1550547660-d9450f859349?w=1600&q=80&auto=format&fit=crop" alt="Lanche artesanal da Pancho" loading="eager" onerror="this.style.display='none'">
     <div class="hero-text">
@@ -44,8 +73,18 @@
 <aside class="drawer" id="drawer" aria-label="Sacola e checkout">
   <div class="drawer-head"><h2>Sua sacola</h2><button class="ghost small close-x" id="closeDrawer" type="button" aria-label="Fechar sacola">✕</button></div>
   <div id="cartItems"></div>
+  <section id="turbineBox" class="turbine hidden">
+    <h3>Turbine seu pedido</h3>
+    <div id="turbineList" class="turbine-list"></div>
+  </section>
+  <section id="pointsBox" class="auth-card hidden">
+    <h3>Programa de pontos</h3>
+    <p id="pointsInfo" class="note"></p>
+    <label class="radio"><input type="checkbox" id="usePoints"> Usar meus pontos neste pedido</label>
+  </section>
   <div class="summary">
     <div class="line"><span>Subtotal</span><span id="cartSubtotal">R$ 0,00</span></div>
+    <div class="line hidden" id="discountLine"><span>Desconto de pontos</span><span id="cartDiscount">—</span></div>
     <div class="line"><span>Taxa de entrega</span><span id="cartFee">—</span></div>
     <div class="line total-line"><span>Total</span><span id="cartTotal">R$ 0,00</span></div>
   </div>
@@ -71,6 +110,7 @@
   <div id="guestForm">
     <label>Nome</label><input id="fName" autocomplete="name">
     <label>Celular (WhatsApp)</label><input id="fPhone" placeholder="(47) 9 8849-3651" autocomplete="tel">
+    <label>E-mail</label><input id="fEmail" type="email" placeholder="voce@email.com" autocomplete="email">
     <label>Senha</label><input id="fPass" type="password" placeholder="mín. 4 dígitos" autocomplete="current-password">
     <p class="note">Se já tem conta, digite sua senha — entramos com ela. Se é a primeira vez, criamos sua conta com esses dados e o endereço fica salvo.</p>
     <p><button id="guestLoginLink" type="button" class="ghost small">Já tenho conta — Entrar</button></p>
@@ -105,22 +145,34 @@
       <button type="button" id="tabRegister">Criar minha conta</button>
     </div>
     <div id="paneLogin">
-      <label>Celular cadastrado</label><input id="aPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
+      <p><a id="googleBtn" class="btn google-btn" href="/auth/google">Entrar com Google</a></p>
+      <p id="googleNote" class="note"></p>
+      <p class="note" style="text-align:center">ou entre com e-mail/celular e senha</p>
+      <label>E-mail ou celular cadastrado</label><input id="aPhone" placeholder="voce@email.com ou (47) 9 8888-8888" autocomplete="username">
       <label>Senha</label><input id="aPass" type="password" placeholder="Sua senha" autocomplete="current-password">
-      <p style="margin-top:12px"><button id="aLoginBtn" type="button" style="width:100%">Entrar com minha conta</button></p>
+      <p style="margin-top:12px"><button id="aLoginBtn" type="button" style="width:100%">Entrar</button></p>
       <p><button id="forgotLink" type="button" class="ghost small">Esqueci minha senha</button></p>
       <p id="aLoginMsg" class="note"></p>
     </div>
     <div id="paneForgot" class="hidden">
       <h3>Esqueci minha senha</h3>
-      <p class="note">Informe o WhatsApp cadastrado. A loja envia uma senha temporária para esse número. Depois, entre com seu celular cadastrado + a senha temporária e crie uma nova senha sua.</p>
-      <label>WhatsApp cadastrado</label><input id="forgotPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
-      <p style="margin-top:12px"><button id="forgotBtn" type="button" style="width:100%">Solicitar senha temporária</button></p>
+      <p class="note">Informe o e-mail cadastrado. Você recebe automaticamente um link para criar uma nova senha, sem precisar falar com a loja.</p>
+      <label>E-mail cadastrado</label><input id="forgotEmail" type="email" placeholder="voce@email.com" autocomplete="email">
+      <p style="margin-top:12px"><button id="forgotBtn" type="button" style="width:100%">Enviar link de recuperação</button></p>
       <p><button id="forgotBack" type="button" class="ghost small">Voltar para entrar</button></p>
       <p id="forgotMsg" class="note"></p>
     </div>
+    <div id="paneReset" class="hidden">
+      <h3>Criar nova senha</h3>
+      <p class="note">Digite a nova senha da sua conta.</p>
+      <label>Nova senha (mín. 4 dígitos)</label><input id="resetPass" type="password" autocomplete="new-password">
+      <label>Repita a nova senha</label><input id="resetPass2" type="password" autocomplete="new-password">
+      <p style="margin-top:12px"><button id="resetBtn" type="button" style="width:100%">Salvar nova senha</button></p>
+      <p id="resetMsg" class="note"></p>
+    </div>
     <div id="paneRegister" class="hidden">
       <label>Nome</label><input id="rName" autocomplete="name">
+      <label>E-mail</label><input id="rEmail" type="email" placeholder="voce@email.com" autocomplete="email">
       <label>Celular (WhatsApp)</label><input id="rPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
       <label>Senha (mín. 4 dígitos)</label><input id="rPass" type="password" autocomplete="new-password">
       <label>Rua</label><input id="rStreet" autocomplete="street-address">
@@ -142,8 +194,22 @@
       <p style="margin-top:12px"><button id="changePassBtn" type="button" style="width:100%">Trocar senha e continuar</button></p>
       <p id="changePassMsg" class="note"></p>
     </div>
+    <div id="completeProfileBox" class="auth-card hidden">
+      <h3>Complete seu cadastro</h3>
+      <p class="note">Falta seu WhatsApp e endereço para finalizar pedidos. Eles ficam salvos para a próxima vez.</p>
+      <label>Nome</label><input id="cpName" autocomplete="name">
+      <label>Celular (WhatsApp)</label><input id="cpPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
+      <label>Rua</label><input id="cpStreet">
+      <label>Número</label><input id="cpNumber">
+      <label>Bairro</label><input id="cpNeighbourhood">
+      <label>Cidade</label><input id="cpCity" value="Guaramirim">
+      <p style="margin-top:12px"><button id="cpSave" type="button" style="width:100%">Salvar meus dados</button></p>
+      <p id="cpMsg" class="note"></p>
+    </div>
     <p id="authHello"></p>
     <p id="authData" class="note"></p>
+    <h3>Programa de pontos</h3>
+    <div id="myPoints"><p class="note">Carregando pontos…</p></div>
     <h3>Meus pedidos</h3>
     <div id="myOrders"><p class="note">Nenhum pedido ainda.</p></div>
     <p style="margin-top:16px"><button id="aLogoutBtn" type="button" class="ghost">Sair da conta</button></p>
