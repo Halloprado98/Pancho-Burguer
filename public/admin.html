@@ -47,6 +47,15 @@
       <div class="two" id="finance"></div>
       <h3>Mais vendidos</h3><div id="best"></div>
       <h3>Por forma de pagamento</h3><div id="byPay"></div>
+      <h3>Backup / exportação CSV</h3>
+      <p class="note">Baixe pedidos e financeiro do mês escolhido, ou a lista de clientes. Arquivo sem senha nem chave secreta — guarde em local seguro porque tem dados de clientes.</p>
+      <p style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn ghost" id="exportOrders" href="/api/admin/export/orders.csv">Pedidos do mês (CSV)</a>
+        <a class="btn ghost" id="exportFinance" href="/api/admin/export/finance.csv">Financeiro do mês (CSV)</a>
+        <a class="btn ghost" href="/api/admin/export/customers.csv">Clientes (CSV)</a>
+      </p>
+      <h3>Relatório de exceções</h3>
+      <div id="exceptions"></div>
     </div>
 
     <div id="tab-customers" class="hidden">
@@ -93,6 +102,9 @@
         <label>ou foto por URL (opcional)</label><input id="pImg" placeholder="https://…">
         <p class="note">Se preencher a URL, ela vale no lugar da foto do aparelho. Deixe em branco para usar a foto da categoria.</p>
         <label><input type="checkbox" id="pFrom" style="width:auto"> Preço "a partir de"</label><label><input type="checkbox" id="pActive" checked style="width:auto"> Ativo no cardápio</label><label><input type="checkbox" id="pTurbine" style="width:auto"> Mostrar no “Turbine seu pedido”</label>
+        <label>Estoque (quantidade — vazio = sem controle)</label><input id="pStock" type="number" step="1" min="0" placeholder="Ex.: 20">
+        <p class="note">Com quantidade, o sistema baixa a cada pedido e não deixa vender abaixo de zero. Para voltar a vender, aumente a quantidade e salve.</p>
+        <label><input type="checkbox" id="pSoldOutToday" style="width:auto"> Esgotado hoje (volta amanhã)</label>
         <p style="margin-top:12px"><button id="pSave" type="button">Salvar produto</button>
         <button id="pCancel" type="button" class="ghost">Cancelar / Novo produto</button></p>
         <p id="pMsg" class="note"></p></div>
@@ -130,6 +142,18 @@
       <label>Longitude da loja</label><input id="sLng">
       <label>Endereço</label><input id="sAddress">
       <label>Horários</label><input id="sHours">
+      <h3 style="margin-top:24px">Tempo estimado e pedido mínimo</h3>
+      <label>Tempo base de preparo (minutos)</label><input id="sPrepMinutes" type="number" step="1" min="5" max="180">
+      <p class="note">O cliente vê uma faixa aproximada: preparo + rota de entrega quando houver. Não é promessa de horário exato.</p>
+      <label>Pedido mínimo geral (R$ — 0 desliga)</label><input id="sMinOrder" type="number" step="0.01" min="0">
+      <label>Pedido mínimo para entrega longe (R$ — 0 desliga)</label><input id="sMinOrderFar" type="number" step="0.01" min="0">
+      <label>Entrega longe a partir de quantos km de rota</label><input id="sMinOrderFarKm" type="number" step="0.1" min="0">
+      <h3 style="margin-top:24px">Checklist de prontidão</h3>
+      <div id="readinessList"></div>
+      <label><input type="checkbox" id="sShopPointConfirmed" style="width:auto"> Ponto exato da loja confirmado</label>
+      <label><input type="checkbox" id="sPhotosReal" style="width:auto"> Fotos reais conferidas</label>
+      <label><input type="checkbox" id="sDomainConfigured" style="width:auto"> Domínio próprio configurado</label>
+      <label><input type="checkbox" id="sHostingPaid" style="width:auto"> Hospedagem paga sempre ligada</label>
       <h3 style="margin-top:24px">Programa de pontos</h3>
       <p class="note">Desativado por padrão. Só ative quando decidir a regra: o desconto sai do subtotal (sem a taxa de entrega) e os pontos entram quando o pedido é entregue.</p>
       <label><input type="checkbox" id="sPointsEnabled" style="width:auto"> Ativar programa de pontos</label>
