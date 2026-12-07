@@ -8,6 +8,7 @@ const bcrypt = require('bcryptjs');
 const path = require('path');
 const crypto = require('crypto');
 const { pool, init } = require('./db/db');
+const { validNewPassword, pointsCashbackPercent, pointsRedemption, loginLockMinutes, verifyMercadoPagoSignature, pixPaymentMatchesOrder, receiptWidthMm } = require('./lib/pancho-rules');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -65,7 +66,7 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 
 async function getSettings() {
   const { rows } = await pool.query('SELECT key, value FROM settings');
-  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '5', points_min_redeem: '100', points_validity_days: '0' };
+  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10', receipt_width_mm: '80' };
   for (const r of rows) s[r.key] = r.value;
   return s;
 }
@@ -75,6 +76,46 @@ const appBaseUrl = (req) => (process.env.APP_BASE_URL || `${req.protocol}://${re
 const googleConfigured = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 const googleRedirectUri = (req) => process.env.GOOGLE_REDIRECT_URI || `${appBaseUrl(req)}/auth/google/callback`;
 const emailConfigured = () => !!(process.env.EMAIL_API_KEY && process.env.EMAIL_FROM);
+// Pix automático via Mercado Pago: só ativa com o token da conta da Pancho
+// colado nas variáveis do Render. Sem token, segue o fallback manual honesto.
+const mercadoPagoConfigured = () => !!process.env.MERCADO_PAGO_ACCESS_TOKEN;
+const mercadoPagoApiBase = () => String(process.env.MERCADO_PAGO_API_BASE_URL || 'https://api.mercadopago.com').replace(/\/$/, '');
+// A API do Mercado Pago aceita validade do Pix entre 30 minutos e 30 dias.
+const pixExpirationMinutes = () => Math.min(30 * 24 * 60, Math.max(30, Math.round(Number(process.env.PIX_EXPIRATION_MINUTES) || 30)));
+const loginKey = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
+async function loginLockState(req, identifier) {
+  const rawId = String(identifier || '').trim().toLowerCase();
+  const normalizedId = rawId.includes('@') ? rawId : canonicalPhone(rawId);
+  const keys = [loginKey(`id:${req.ip}|${normalizedId}`), loginKey(`ip:${req.ip}`)];
+  const { rows } = await pool.query('SELECT key, failures, locked_until FROM login_attempts WHERE key = ANY($1)', [keys]);
+  const now = Date.now();
+  let waitMinutes = 0;
+  for (const r of rows) {
+    if (r.locked_until && new Date(r.locked_until).getTime() > now) {
+      waitMinutes = Math.max(waitMinutes, Math.ceil((new Date(r.locked_until).getTime() - now) / 60000));
+    }
+  }
+  return { keys, waitMinutes };
+}
+async function recordLoginFailure(keys) {
+  for (const [idx, key] of keys.entries()) {
+    const { rows } = await pool.query(
+      `INSERT INTO login_attempts(key, failures, updated_at) VALUES($1, 1, CURRENT_TIMESTAMP)
+       ON CONFLICT(key) DO UPDATE SET failures = login_attempts.failures + 1, updated_at = CURRENT_TIMESTAMP
+       RETURNING failures`, [key]);
+    const failures = Number(rows[0].failures || 0);
+    // A chave só do IP tem limiar maior, para não travar uma rede inteira.
+    const effective = idx === 0 ? failures : Math.max(0, failures - 15);
+    const minutes = loginLockMinutes(effective);
+    if (minutes > 0) {
+      await pool.query('UPDATE login_attempts SET locked_until = $2 WHERE key = $1',
+        [key, new Date(Date.now() + minutes * 60000)]);
+    }
+  }
+}
+async function clearLoginFailures(keys) {
+  await pool.query('DELETE FROM login_attempts WHERE key = ANY($1)', [keys]).catch(() => {});
+}
 const normEmail = (e) => String(e || '').trim().toLowerCase();
 const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail(e));
 async function findCustomerByEmail(email) {
@@ -83,13 +124,16 @@ async function findCustomerByEmail(email) {
   return rows[0] || null;
 }
 function pointsConfig(settings) {
-  return {
+  const cfg = {
     enabled: String(settings.points_enabled) === 'true',
     per_real: Math.max(0, Number(settings.points_per_real) || 0),
     discount_cents_per_point: Math.max(0, Math.round(Number(settings.points_discount_cents_per_point) || 0)),
     min_redeem: Math.max(0, Math.round(Number(settings.points_min_redeem) || 0)),
     validity_days: Math.max(0, Math.round(Number(settings.points_validity_days) || 0)),
+    max_discount_percent: Math.min(100, Math.max(0, Number(settings.points_max_discount_percent ?? 10) || 0)),
   };
+  cfg.cashback_percent = pointsCashbackPercent(cfg);
+  return cfg;
 }
 async function pointsBalance(customerId) {
   if (!customerId) return 0;
@@ -124,6 +168,123 @@ async function reversePointsForCancel(order) {
       VALUES($1,$2,$3,'reversal',$4) ON CONFLICT DO NOTHING`,
       [order.customer_id, order.id, -order.points_earned, `Cancelamento dos pontos do pedido #${order.id}`]);
   }
+}
+async function expireUnpaidPixOrders() {
+  const { rows } = await pool.query(
+    `UPDATE orders SET status = 'cancelled', pix_status = 'expired'
+      WHERE payment_method = 'pix' AND pix_confirmed = FALSE AND status = 'new'
+        AND pix_expires_at IS NOT NULL AND pix_expires_at <= NOW()
+      RETURNING *`);
+  for (const order of rows) {
+    await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [order.id, 'cancelled']);
+    await reversePointsForCancel(order);
+  }
+  return rows.length;
+}
+async function mercadoPagoFetch(pathname, options = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    return await fetch(`${mercadoPagoApiBase()}${pathname}`, {
+      ...options,
+      signal: ctrl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.MERCADO_PAGO_ACCESS_TOKEN}`,
+        ...(options.headers || {}),
+      },
+    });
+  } finally { clearTimeout(timer); }
+}
+async function createMercadoPagoPix(order, payerEmail, req) {
+  const expiresAt = new Date(Date.now() + pixExpirationMinutes() * 60000);
+  const body = {
+    transaction_amount: Number((order.total_cents / 100).toFixed(2)),
+    description: `Pedido #${order.id} — Pancho Artesanal Burguer`,
+    payment_method_id: 'pix',
+    external_reference: `pancho-order-${order.id}`,
+    date_of_expiration: expiresAt.toISOString(),
+    notification_url: `${appBaseUrl(req)}/api/webhooks/mercadopago`,
+    payer: { email: payerEmail, first_name: String(order.customer_name || '').split(' ')[0] || undefined },
+    metadata: { order_id: String(order.id) },
+  };
+  const response = await mercadoPagoFetch('/v1/payments', {
+    method: 'POST',
+    headers: { 'X-Idempotency-Key': `pancho-order-${order.id}` },
+    body: JSON.stringify(body),
+  });
+  const payment = await response.json().catch(() => ({}));
+  if (!response.ok || !payment.id) {
+    console.warn('[mercadopago] criação do Pix recusada, status', response.status);
+    return null;
+  }
+  const tx = payment.point_of_interaction && payment.point_of_interaction.transaction_data || {};
+  const { rows } = await pool.query(
+    `UPDATE orders SET pix_provider = 'mercadopago', pix_payment_id = $2, pix_status = $3,
+            pix_qr_code = $4, pix_qr_code_base64 = $5, pix_ticket_url = $6, pix_expires_at = $7
+      WHERE id = $1 RETURNING *`,
+    [order.id, String(payment.id), String(payment.status || 'pending'), tx.qr_code || null,
+     tx.qr_code_base64 || null, tx.ticket_url || null, expiresAt]);
+  return rows[0] || order;
+}
+async function applyMercadoPagoPayment(payment) {
+  if (!payment || !payment.id) return { applied: false };
+  const { rows } = await pool.query('SELECT * FROM orders WHERE pix_payment_id = $1 ORDER BY id LIMIT 1', [String(payment.id)]);
+  let order = rows[0];
+  if (!order && payment.external_reference) {
+    const m = String(payment.external_reference).match(/^pancho-order-(\d+)$/);
+    if (m) {
+      const found = await pool.query('SELECT * FROM orders WHERE id = $1', [Number(m[1])]);
+      order = found.rows[0];
+    }
+  }
+  if (!order || !pixPaymentMatchesOrder(order, payment)) return { applied: false };
+  const status = String(payment.status || '');
+  if (status === 'approved') {
+    if (order.pix_confirmed) return { applied: false, duplicate: true, order };
+    const nextStatus = order.status === 'cancelled' ? 'approved_after_cancel' : 'approved';
+    const updated = await pool.query(
+      `UPDATE orders SET pix_confirmed = TRUE, pix_status = $2, pix_provider = 'mercadopago', pix_payment_id = $3
+        WHERE id = $1 AND pix_confirmed = FALSE RETURNING *`,
+      [order.id, nextStatus, String(payment.id)]);
+    return { applied: updated.rowCount > 0, duplicate: updated.rowCount === 0, order: updated.rows[0] || order };
+  }
+  if (['cancelled', 'rejected', 'refunded', 'charged_back'].includes(status) && !order.pix_confirmed) {
+    await pool.query('UPDATE orders SET pix_status = $2 WHERE id = $1', [order.id, status]);
+  } else if (status && !order.pix_confirmed) {
+    await pool.query('UPDATE orders SET pix_status = $2 WHERE id = $1', [order.id, status]);
+  }
+  return { applied: false, order };
+}
+async function refreshMercadoPagoOrder(order) {
+  if (!order || order.payment_method !== 'pix' || order.pix_confirmed || !mercadoPagoConfigured() || !order.pix_payment_id) return order;
+  try {
+    const response = await mercadoPagoFetch(`/v1/payments/${encodeURIComponent(order.pix_payment_id)}`);
+    if (!response.ok) return order;
+    const payment = await response.json().catch(() => null);
+    const result = await applyMercadoPagoPayment(payment);
+    if (result.order) return result.order;
+    const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [order.id]);
+    return rows[0] || order;
+  } catch (e) {
+    console.warn('[mercadopago] falha ao consultar pagamento');
+    return order;
+  }
+}
+function publicPix(order, settings) {
+  if (!order || order.payment_method !== 'pix') return null;
+  return {
+    provider: order.pix_provider || (mercadoPagoConfigured() ? 'mercadopago' : 'manual'),
+    status: order.pix_confirmed ? 'approved' : (order.pix_status || 'pending'),
+    confirmed: !!order.pix_confirmed,
+    qr_code: order.pix_qr_code || null,
+    qr_code_base64: order.pix_qr_code_base64 || null,
+    ticket_url: order.pix_ticket_url || null,
+    expires_at: order.pix_expires_at || null,
+    expires_minutes: pixExpirationMinutes(),
+    manual_key: order.pix_provider === 'mercadopago' ? null : (settings ? settings.pix_key : null),
+    manual_name: order.pix_provider === 'mercadopago' ? null : (settings ? settings.pix_name : null),
+  };
 }
 async function sendEmail(to, subject, html, text) {
   if (!emailConfigured()) return false;
@@ -342,6 +503,8 @@ app.get('/api/storefront', async (req, res) => {
     hours: settings.hours,
     google_enabled: googleConfigured(),
     email_recovery_enabled: emailConfigured(),
+    pix_mp_enabled: mercadoPagoConfigured(),
+    pix_expires_minutes: pixExpirationMinutes(),
     points: pointsConfig(settings),
   });
 });
@@ -379,8 +542,8 @@ app.get('/api/geocode', async (req, res) => {
 // ---------- customer auth ----------
 app.post('/api/auth/register', async (req, res) => {
   const { name, phone, email, password, street, number, neighbourhood, city, lat, lng } = req.body || {};
-  if (!name || !phone || !password || String(password).length < 4) {
-    return res.status(400).json({ error: 'Informe nome, celular e uma senha de ao menos 4 dígitos.' });
+  if (!name || !phone || !password || !validNewPassword(password)) {
+    return res.status(400).json({ error: 'Informe nome, celular e uma senha de ao menos 8 caracteres.' });
   }
   if (email && !validEmail(email)) return res.status(400).json({ error: 'Informe um e-mail válido.' });
   if (await findCustomerByPhone(phone)) {
@@ -409,10 +572,18 @@ app.post('/api/auth/register', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
   const { phone, email, identifier, password } = req.body || {};
   const idf = String(identifier || email || phone || '').trim();
+  const lock = await loginLockState(req, idf);
+  if (lock.waitMinutes > 0) {
+    return res.status(429).json({ error: `Muitas tentativas de login. Aguarde ${lock.waitMinutes} minuto(s) e tente de novo, ou use "Esqueci minha senha".` });
+  }
   const customer = idf.includes('@') ? await findCustomerByEmail(idf) : await findCustomerByPhone(idf);
-  if (!customer) return res.status(401).json({ error: 'E-mail/celular ou senha inválidos.' });
+  if (!customer) {
+    await recordLoginFailure(lock.keys);
+    return res.status(401).json({ error: 'E-mail/celular ou senha inválidos.' });
+  }
   if (!customer.password_hash && !customer.temp_password_hash) {
-    return res.status(401).json({ error: 'Essa conta entra com o Google. Use o botão "Entrar com Google".' });
+    await recordLoginFailure(lock.keys);
+    return res.status(401).json({ error: 'E-mail/celular ou senha inválidos. Se sua conta é do Google, use o botão "Entrar com Google".' });
   }
   const given = String(password || '');
 
@@ -420,8 +591,10 @@ app.post('/api/auth/login', async (req, res) => {
   if (customer.temp_password_hash && await bcrypt.compare(given, customer.temp_password_hash)) {
     const expired = !customer.temp_password_expires_at || new Date(customer.temp_password_expires_at) <= new Date();
     if (expired || customer.temp_password_used_at) {
+      await recordLoginFailure(lock.keys);
       return res.status(401).json({ error: 'Essa senha temporária expirou ou já foi usada. Solicite uma nova em "Esqueci minha senha".' });
     }
+    await clearLoginFailures(lock.keys);
     await pool.query(
       'UPDATE customers SET temp_password_used_at = CURRENT_TIMESTAMP, must_change_password = TRUE WHERE id = $1',
       [customer.id]
@@ -435,8 +608,12 @@ app.post('/api/auth/login', async (req, res) => {
     });
   }
 
-  const ok = await bcrypt.compare(given, customer.password_hash);
-  if (!ok) return res.status(401).json({ error: 'E-mail/celular ou senha inválidos.' });
+  const ok = customer.password_hash ? await bcrypt.compare(given, customer.password_hash) : false;
+  if (!ok) {
+    await recordLoginFailure(lock.keys);
+    return res.status(401).json({ error: 'E-mail/celular ou senha inválidos.' });
+  }
+  await clearLoginFailures(lock.keys);
   // Entrou com a senha normal: qualquer temporária pendente deixa de valer.
   if (customer.temp_password_hash || customer.must_change_password) {
     await pool.query(
@@ -496,7 +673,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
 app.post('/api/auth/reset-password', async (req, res) => {
   const { token, new_password, confirm_password } = req.body || {};
   if (!token) return res.status(400).json({ error: 'Link inválido. Solicite um novo em "Esqueci minha senha".' });
-  if (!new_password || String(new_password).length < 4) return res.status(400).json({ error: 'Crie uma senha de ao menos 4 dígitos.' });
+  if (!new_password || !validNewPassword(new_password)) return res.status(400).json({ error: 'Crie uma senha de ao menos 8 caracteres.' });
   if (confirm_password !== undefined && String(confirm_password) !== String(new_password)) {
     return res.status(400).json({ error: 'As senhas não conferem.' });
   }
@@ -586,8 +763,8 @@ app.get('/auth/google/callback', async (req, res) => {
 app.post('/api/auth/change-password', async (req, res) => {
   if (!req.session.customerId) return res.status(401).json({ error: 'Faça login.' });
   const { new_password, confirm_password, current_password } = req.body || {};
-  if (!new_password || String(new_password).length < 4) {
-    return res.status(400).json({ error: 'Crie uma senha de ao menos 4 dígitos.' });
+  if (!new_password || !validNewPassword(new_password)) {
+    return res.status(400).json({ error: 'Crie uma senha de ao menos 8 caracteres.' });
   }
   if (confirm_password !== undefined && String(confirm_password) !== String(new_password)) {
     return res.status(400).json({ error: 'As senhas não conferem — digite a mesma senha nos dois campos.' });
@@ -706,6 +883,7 @@ app.get('/api/my-points', async (req, res) => {
 
 app.get('/api/my-orders', async (req, res) => {
   if (!req.session.customerId) return res.status(401).json({ error: 'Faça login.' });
+  await expireUnpaidPixOrders().catch(() => {});
   const { rows } = await pool.query('SELECT * FROM orders WHERE customer_id = $1 ORDER BY id DESC', [req.session.customerId]);
   res.json({ orders: rows.map((o) => ({ ...o, items: JSON.parse(o.items_json) })) });
 });
@@ -752,11 +930,9 @@ async function buildOrder(reqBody, customer) {
   if (use_points && customer && cfg.enabled && cfg.discount_cents_per_point > 0) {
     const balance = await pointsBalance(customer.id);
     const wanted = use_points === true ? balance : Math.max(0, Math.round(Number(use_points) || 0));
-    const usable = Math.min(wanted, balance);
-    if (usable >= Math.max(1, cfg.min_redeem)) {
-      pointsDiscount = Math.min(subtotal, usable * cfg.discount_cents_per_point);
-      pointsRedeemed = Math.ceil(pointsDiscount / cfg.discount_cents_per_point);
-    }
+    const redemption = pointsRedemption({ subtotalCents: subtotal, balance, wanted, cfg });
+    pointsDiscount = redemption.discountCents;
+    pointsRedeemed = redemption.pointsRedeemed;
   }
   const total = subtotal - pointsDiscount + (fee || 0);
 
@@ -771,6 +947,7 @@ async function buildOrder(reqBody, customer) {
 
 app.post('/api/orders', async (req, res) => {
   try {
+    await expireUnpaidPixOrders().catch(() => {});
     let customer = null;
     if (req.session.customerId) {
       const { rows } = await pool.query('SELECT * FROM customers WHERE id = $1', [req.session.customerId]);
@@ -780,27 +957,89 @@ app.post('/api/orders', async (req, res) => {
       return res.status(403).json({ error: 'Você entrou com a senha temporária. Crie uma nova senha em Minha conta para continuar e fazer o pedido.' });
     }
     const b = req.body || {};
+    const clientRequestId = String(b.client_request_id || '').trim().slice(0, 80) || null;
+    if (clientRequestId) {
+      const existing = await pool.query('SELECT * FROM orders WHERE client_request_id = $1 ORDER BY id LIMIT 1', [clientRequestId]);
+      if (existing.rows.length) {
+        const order = await refreshMercadoPagoOrder(existing.rows[0]);
+        const settings = await getSettings();
+        return res.json({
+          duplicate: true,
+          order_id: order.id, total_cents: order.total_cents, delivery_fee_cents: order.delivery_fee_cents,
+          points_discount_cents: order.points_discount_cents, points_redeemed: order.points_redeemed,
+          change_cents: order.change_cents, pix_key: settings.pix_key, pix_name: settings.pix_name,
+          pix: publicPix(order, settings),
+          whatsapp_link: waLink(settings.whatsapp, `Olá! Fiz o pedido #${order.id} na Pancho Artesanal Burguer.\nTotal: ${BRL(order.total_cents)}`),
+        });
+      }
+    }
     const name = (customer && customer.name) || b.customer_name;
     const phone = (customer && customer.phone) || digits(b.customer_phone || '');
     if (!name || !phone) return res.status(400).json({ error: 'Informe nome e celular.' });
+    const payerEmail = normEmail(b.customer_email || b.email || (customer && customer.email) || '');
+    if (b.payment_method === 'pix' && mercadoPagoConfigured() && !validEmail(payerEmail)) {
+      return res.status(400).json({ error: 'Para pagar no Pix pelo site, informe um e-mail válido. É nele que o Mercado Pago identifica a cobrança.' });
+    }
     const address = b.address_text || (customer ? [customer.street, customer.number, customer.neighbourhood, customer.city].filter(Boolean).join(', ') : '');
     const built = await buildOrder({ ...b, address_text: address, lat: b.lat ?? (customer && customer.lat), lng: b.lng ?? (customer && customer.lng) }, customer);
-    const { rows } = await pool.query(
-      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
-      [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount, built.pointsRedeemed]
-    );
-    const orderId = rows[0].id;
+    if (b.payment_method === 'pix' && mercadoPagoConfigured() && built.fee === null) {
+      return res.status(400).json({ error: 'Não consegui calcular a taxa de entrega desse endereço, então não dá para gerar o Pix com o valor exato. Confira o endereço ou use a localização.' });
+    }
+    const pixExpiresAt = b.payment_method === 'pix' ? new Date(Date.now() + pixExpirationMinutes() * 60000) : null;
+    let rows;
+    try {
+      ({ rows } = await pool.query(
+        `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
+        [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount, built.pointsRedeemed, clientRequestId,
+         b.payment_method === 'pix' ? (mercadoPagoConfigured() ? 'mercadopago' : 'manual') : null,
+         b.payment_method === 'pix' ? 'pending' : null, pixExpiresAt]
+      ));
+    } catch (e) {
+      if (e.code === '23505' && clientRequestId) {
+        const existing = await pool.query('SELECT * FROM orders WHERE client_request_id = $1 ORDER BY id LIMIT 1', [clientRequestId]);
+        if (existing.rows.length) {
+          const order = existing.rows[0];
+          const settings = built.settings;
+          return res.json({ duplicate: true, order_id: order.id, total_cents: order.total_cents,
+            delivery_fee_cents: order.delivery_fee_cents, points_discount_cents: order.points_discount_cents,
+            points_redeemed: order.points_redeemed, change_cents: order.change_cents,
+            pix_key: settings.pix_key, pix_name: settings.pix_name, pix: publicPix(order, settings),
+            whatsapp_link: waLink(settings.whatsapp, `Olá! Fiz o pedido #${order.id} na Pancho Artesanal Burguer.\nTotal: ${BRL(order.total_cents)}`) });
+        }
+      }
+      throw e;
+    }
+    let order = rows[0];
+    const orderId = order.id;
     if (customer && built.pointsRedeemed > 0) {
       await pool.query(`INSERT INTO points_ledger(customer_id, order_id, points, type, note)
         VALUES($1,$2,$3,'redeem',$4) ON CONFLICT DO NOTHING`,
         [customer.id, orderId, -built.pointsRedeemed, `Pontos usados no pedido #${orderId}`]);
     }
     await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [orderId, 'new']);
+    let pixWarning = null;
+    if (b.payment_method === 'pix' && mercadoPagoConfigured()) {
+      try {
+        const created = await createMercadoPagoPix(order, payerEmail, req);
+        if (created) order = created;
+        else {
+          pixWarning = 'Não consegui gerar o QR Code automático agora. Use a chave Pix da loja e confirme no WhatsApp.';
+          const upd = await pool.query("UPDATE orders SET pix_provider = 'manual', pix_status = 'manual_fallback' WHERE id = $1 RETURNING *", [orderId]);
+          order = upd.rows[0] || order;
+        }
+      } catch (e) {
+        console.warn('[mercadopago] falha ao criar Pix');
+        pixWarning = 'Não consegui gerar o QR Code automático agora. Use a chave Pix da loja e confirme no WhatsApp.';
+        const upd = await pool.query("UPDATE orders SET pix_provider = 'manual', pix_status = 'manual_fallback' WHERE id = $1 RETURNING *", [orderId]);
+        order = upd.rows[0] || order;
+      }
+    }
     const settings = built.settings;
     res.json({
       order_id: orderId, total_cents: built.total, delivery_fee_cents: built.fee, points_discount_cents: built.pointsDiscount, points_redeemed: built.pointsRedeemed,
       change_cents: built.change, pix_key: settings.pix_key, pix_name: settings.pix_name,
+      pix: publicPix(order, settings), pix_warning: pixWarning,
       whatsapp_link: waLink(settings.whatsapp, `Olá! Fiz o pedido #${orderId} na Pancho Artesanal Burguer.\nTotal: ${BRL(built.total)}${built.fee === null ? ' + taxa de entrega a combinar' : ''}\nPagamento: ${b.payment_method === 'pix' ? 'Pix' : b.payment_method === 'cash' ? `Dinheiro — vou pagar com ${BRL(built.cashAmount)} (troco de ${BRL(built.change)})` : 'Cartão na maquininha'}`),
     });
   } catch (e) {
@@ -808,29 +1047,73 @@ app.post('/api/orders', async (req, res) => {
   }
 });
 
-// ---------- thermal receipt (80mm) ----------
-app.get('/receipt/:id', async (req, res) => {
+// Status do Pix para a tela do cliente: consulta o Mercado Pago no servidor,
+// nunca confia só no navegador.
+app.get('/api/orders/:id/pix-status', async (req, res) => {
+  await expireUnpaidPixOrders().catch(() => {});
   const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [req.params.id]);
-  if (!rows.length) return res.status(404).send('Pedido não encontrado.');
-  const o = rows[0];
+  if (!rows.length) return res.status(404).json({ error: 'Pedido não encontrado.' });
+  const order = await refreshMercadoPagoOrder(rows[0]);
+  res.json({
+    order_id: order.id,
+    status: order.status,
+    pix_confirmed: !!order.pix_confirmed,
+    pix_status: order.pix_confirmed ? 'approved' : (order.pix_status || null),
+    pix_expires_at: order.pix_expires_at || null,
+  });
+});
+
+async function mercadoPagoWebhook(req, res) {
+  try {
+    const dataId = (req.query && (req.query['data.id'] || req.query.data_id)) || (req.body && req.body.data && req.body.data.id) || null;
+    const secret = process.env.MERCADO_PAGO_WEBHOOK_SECRET || '';
+    if (secret && !verifyMercadoPagoSignature({
+      signatureHeader: req.get('x-signature'),
+      requestId: req.get('x-request-id'),
+      dataId,
+      secret,
+    })) {
+      return res.status(401).json({ error: 'Assinatura inválida.' });
+    }
+    if (!mercadoPagoConfigured() || !dataId) return res.json({ ok: true, ignored: true });
+    const response = await mercadoPagoFetch(`/v1/payments/${encodeURIComponent(String(dataId))}`);
+    if (!response.ok) return res.json({ ok: true, ignored: true });
+    const payment = await response.json().catch(() => null);
+    await applyMercadoPagoPayment(payment);
+    return res.json({ ok: true });
+  } catch (e) {
+    console.warn('[mercadopago] falha no webhook');
+    return res.json({ ok: true });
+  }
+}
+app.post('/api/webhooks/mercadopago', mercadoPagoWebhook);
+app.post('/webhooks/mercadopago', mercadoPagoWebhook);
+
+// ---------- thermal receipt (58mm / 80mm) ----------
+function receiptHtml(o, settings, widthMm, isTest = false) {
+  const width = receiptWidthMm(widthMm);
   const items = JSON.parse(o.items_json);
-  const settings = await getSettings();
-  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const lines = items.map((i) => `<tr><td>${i.qty}x ${esc(i.name)}</td><td class="r">${BRL(i.price_cents * i.qty)}</td></tr>`).join('');
   const payLine = o.payment_method === 'pix'
     ? (o.pix_confirmed ? 'Pix — PAGO COM PIX ✓' : 'Pix — aguardando confirmação')
     : o.payment_method === 'cash'
       ? `Dinheiro — pago com ${BRL(o.cash_amount_cents || 0)} — TROCO: ${BRL(o.change_cents || 0)}`
       : 'Cartão na maquininha';
-  res.send(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Comanda #${o.id}</title><style>
-    body{font-family:monospace;width:80mm;margin:0 auto;padding:8px;color:#000}
-    h1{font-size:15px;text-align:center;margin:4px 0} p,td{font-size:12px}
-    table{width:100%;border-collapse:collapse} td{padding:2px 0} .r{text-align:right}
-    .big{font-size:14px;font-weight:bold} .center{text-align:center}
+  const font = width === 58 ? 11 : 12;
+  const big = width === 58 ? 13 : 15;
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Comanda #${o.id}</title><style>
+    @page{size:${width}mm auto;margin:0}
+    *{box-sizing:border-box}
+    body{font-family:monospace;width:${width}mm;max-width:${width}mm;margin:0 auto;padding:2mm;color:#000;overflow-wrap:anywhere;word-break:break-word}
+    h1{font-size:${big}px;text-align:center;margin:4px 0} p,td{font-size:${font}px;line-height:1.35}
+    table{width:100%;border-collapse:collapse} td{padding:2px 0;vertical-align:top} .r{text-align:right;white-space:nowrap;padding-left:6px}
+    .big{font-size:${big}px;font-weight:bold} .center{text-align:center}
     hr{border:none;border-top:1px dashed #000}
-    @media print{body{width:80mm}}
+    @media print{html,body{width:${width}mm} body{margin:0}}
   </style></head><body>
   <h1>PANCHO ARTESANAL BURGUER</h1>
+  ${isTest ? '<p class="center big">COMANDA DE TESTE</p>' : ''}
   <p class="center">${esc(settings.address)}<br>${esc(settings.hours)} — ${esc(settings.whatsapp)}</p><hr>
   <p class="big">PEDIDO #${o.id} — ${STATUS_LABEL[o.status] || o.status}</p>
   <p>Cliente: ${esc(o.customer_name)} — ${esc(o.customer_phone)}<br>Endereço: ${esc(o.address_text)}${o.notes ? `<br>Obs: ${esc(o.notes)}` : ''}</p><hr>
@@ -839,16 +1122,45 @@ app.get('/receipt/:id', async (req, res) => {
   <p class="big">${payLine}</p>
   <p class="center">${new Date(o.created_at).toLocaleString('pt-BR')}</p>
   <script>window.print();</script>
-  </body></html>`);
+  </body></html>`;
+}
+app.get('/receipt/test', requireAdmin, async (req, res) => {
+  const settings = await getSettings();
+  const width = receiptWidthMm(req.query.width || settings.receipt_width_mm);
+  const sample = {
+    id: 'TESTE', status: 'preparing', customer_name: 'Cliente de teste com nome bem comprido',
+    customer_phone: '5547988493651',
+    address_text: 'Rua de Teste Bem Comprida, 1234, Bairro Bananal do Sul, Guaramirim/SC',
+    notes: 'Sem cebola, ponto da carne ao ponto, maionese à parte e observação comprida para conferir se não corta.',
+    items_json: JSON.stringify([
+      { qty: 2, name: 'Hambúrguer artesanal de teste com nome comprido', price_cents: 3500 },
+      { qty: 1, name: 'Refrigerante lata', price_cents: 700 },
+    ]),
+    subtotal_cents: 7700, points_discount_cents: 200, points_redeemed: 100,
+    delivery_fee_cents: 500, total_cents: 8000, payment_method: 'cash',
+    cash_amount_cents: 10000, change_cents: 2000, pix_confirmed: false,
+    created_at: new Date(),
+  };
+  res.send(receiptHtml(sample, settings, width, true));
+});
+app.get('/receipt/:id', async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [req.params.id]);
+  if (!rows.length) return res.status(404).send('Pedido não encontrado.');
+  const settings = await getSettings();
+  const width = receiptWidthMm(req.query.width || settings.receipt_width_mm);
+  res.send(receiptHtml(rows[0], settings, width));
 });
 
 // ---------- admin ----------
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', async (req, res) => {
   const { password } = req.body || {};
+  const lock = await loginLockState(req, 'admin');
+  if (lock.waitMinutes > 0) return res.status(429).json({ error: `Muitas tentativas. Aguarde ${lock.waitMinutes} minuto(s).` });
   let ok = false;
   if (ADMIN_PASSWORD.startsWith('$2')) ok = bcrypt.compareSync(String(password || ''), ADMIN_PASSWORD);
   else ok = String(password || '') === ADMIN_PASSWORD;
-  if (!ok) return res.status(401).json({ error: 'Senha incorreta.' });
+  if (!ok) { await recordLoginFailure(lock.keys); return res.status(401).json({ error: 'Senha incorreta.' }); }
+  await clearLoginFailures(lock.keys);
   req.session.admin = true;
   res.json({ ok: true });
 });
@@ -856,6 +1168,7 @@ app.post('/api/admin/login', (req, res) => {
 app.post('/api/admin/logout', (req, res) => { req.session.admin = null; res.json({ ok: true }); });
 
 app.get('/api/admin/data', requireAdmin, async (req, res) => {
+  await expireUnpaidPixOrders().catch(() => {});
   const monthParam = String(req.query.month || '');
   const [orders, products, customers, settings, zones] = await Promise.all([
     pool.query('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),
@@ -918,17 +1231,25 @@ app.get('/api/admin/data', requireAdmin, async (req, res) => {
       password_reset_pending: !!c.password_reset_requested_at,
     })),
     settings, zones,
+    integrations: {
+      mercado_pago_configured: mercadoPagoConfigured(),
+      mercado_pago_webhook_secret_configured: !!process.env.MERCADO_PAGO_WEBHOOK_SECRET,
+      google_configured: googleConfigured(),
+      email_configured: emailConfigured(),
+      pix_expires_minutes: pixExpirationMinutes(),
+    },
   });
 });
 
 app.post('/api/admin/orders/:id/status', requireAdmin, async (req, res) => {
+  await expireUnpaidPixOrders().catch(() => {});
   const { status } = req.body || {};
   if (!['new', 'preparing', 'out', 'delivered', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Status inválido.' });
   const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [req.params.id]);
   if (!rows.length) return res.status(404).json({ error: 'Pedido não encontrado.' });
   const o = rows[0];
   if (status === 'preparing' && o.payment_method === 'pix' && !o.pix_confirmed) {
-    return res.status(400).json({ error: 'Pedido no Pix só vai para preparo depois de "Confirmar Pix recebido".' });
+    return res.status(400).json({ error: 'Pedido no Pix só vai para preparo depois que o pagamento for confirmado no sistema.' });
   }
   await pool.query('UPDATE orders SET status = $1 WHERE id = $2', [status, o.id]);
   await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [o.id, status]);
@@ -940,8 +1261,17 @@ app.post('/api/admin/orders/:id/status', requireAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/orders/:id/confirm-pix', requireAdmin, async (req, res) => {
-  const { rows } = await pool.query('UPDATE orders SET pix_confirmed = TRUE WHERE id = $1 RETURNING *', [req.params.id]);
-  if (!rows.length) return res.status(404).json({ error: 'Pedido não encontrado.' });
+  const found = await pool.query('SELECT * FROM orders WHERE id = $1', [req.params.id]);
+  if (!found.rows.length) return res.status(404).json({ error: 'Pedido não encontrado.' });
+  const order = found.rows[0];
+  if (order.pix_provider === 'mercadopago' && order.pix_payment_id && !order.pix_confirmed) {
+    const refreshed = await refreshMercadoPagoOrder(order);
+    if (!refreshed.pix_confirmed) {
+      return res.status(400).json({ error: 'Esse Pix é automático do Mercado Pago e ainda não consta como pago. Não precisa confirmar no WhatsApp; aguarde o pagamento ou a expiração.' });
+    }
+    return res.json({ ok: true, order: refreshed });
+  }
+  const { rows } = await pool.query("UPDATE orders SET pix_confirmed = TRUE, pix_status = 'approved' WHERE id = $1 RETURNING *", [req.params.id]);
   res.json({ ok: true, order: rows[0] });
 });
 
@@ -961,6 +1291,11 @@ app.post('/api/admin/orders', requireAdmin, async (req, res) => {
       customer = rows[0] || null;
       if (!customer) return res.status(400).json({ error: 'Cliente não encontrado.' });
     }
+    const clientRequestId = String(b.client_request_id || '').trim().slice(0, 80) || null;
+    if (clientRequestId) {
+      const existing = await pool.query('SELECT * FROM orders WHERE client_request_id = $1 ORDER BY id LIMIT 1', [clientRequestId]);
+      if (existing.rows.length) return res.json({ ok: true, duplicate: true, order_id: existing.rows[0].id, total_cents: existing.rows[0].total_cents });
+    }
     const name = (customer && customer.name) || b.customer_name;
     const phone = (customer && customer.phone) || digits(b.customer_phone || '');
     if (!name || !phone) return res.status(400).json({ error: 'Informe o cliente.' });
@@ -972,9 +1307,11 @@ app.post('/api/admin/orders', requireAdmin, async (req, res) => {
       if (b.payment_method === 'cash') built = { ...built, change: built.cashAmount - built.total };
     }
     const { rows } = await pool.query(
-      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
-      [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount || 0, built.pointsRedeemed || 0]
+      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+      [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount || 0, built.pointsRedeemed || 0, clientRequestId,
+       b.payment_method === 'pix' ? 'manual' : null, b.payment_method === 'pix' ? 'pending' : null,
+       null]
     );
     if (customer && built.pointsRedeemed > 0) {
       await pool.query(`INSERT INTO points_ledger(customer_id, order_id, points, type, note)
@@ -1110,7 +1447,8 @@ app.post('/api/admin/zones', requireAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/settings', requireAdmin, async (req, res) => {
-  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days'];
+  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days', 'points_max_discount_percent', 'receipt_width_mm'];
+  if (req.body.receipt_width_mm !== undefined) req.body.receipt_width_mm = String(receiptWidthMm(req.body.receipt_width_mm));
   for (const k of allowed) {
     if (req.body[k] !== undefined) {
       await pool.query('INSERT INTO settings(key, value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value', [k, String(req.body[k])]);
@@ -1130,5 +1468,19 @@ init().then(async () => {
   // Seed the menu + zones on first boot when the tables are empty
   // (needed both on Render first deploy and for the in-memory local DB).
   await require('./db/seed').seedIfEmpty();
+  // Migração única da regra sugerida de pontos: 5% -> 2%, só se ainda estiver
+  // exatamente no padrão antigo e desativado. Regra escolhida pelo dono fica.
+  const flag = await pool.query("SELECT value FROM settings WHERE key = 'points_rule_v2'");
+  if (!flag.rows.length) {
+    const cur = await getSettings();
+    if (String(cur.points_enabled) !== 'true' && Number(cur.points_discount_cents_per_point) === 5 && Number(cur.points_min_redeem) === 100) {
+      for (const [k, v] of Object.entries({ points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10' })) {
+        await pool.query('INSERT INTO settings(key, value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value', [k, v]);
+      }
+    }
+    await pool.query("INSERT INTO settings(key, value) VALUES('points_rule_v2','true') ON CONFLICT(key) DO NOTHING");
+  }
+  await expireUnpaidPixOrders().catch(() => {});
+  setInterval(() => expireUnpaidPixOrders().catch(() => {}), 60000).unref();
   app.listen(PORT, () => console.log(`Pancho rodando na porta ${PORT}`));
 }).catch((e) => { console.error('Falha ao iniciar o banco:', e); process.exit(1); });
