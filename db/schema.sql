@@ -136,3 +136,21 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 -- Taxa por rota de rua e teto de entrega (2026-12-07)
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_route_km DOUBLE PRECISION;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_route_provider TEXT;
+
+
+-- Estoque simples, tempo estimado e exceções (2026-12-07)
+ALTER TABLE products ADD COLUMN IF NOT EXISTS stock_quantity INTEGER;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS sold_out_date DATE;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS estimated_minutes_min INTEGER;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS estimated_minutes_max INTEGER;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS stock_restored BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS exception_events (
+  id SERIAL PRIMARY KEY,
+  type TEXT NOT NULL,
+  order_id INTEGER REFERENCES orders(id),
+  customer_phone TEXT,
+  details TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_exception_events_created ON exception_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_exception_events_type ON exception_events(type);
