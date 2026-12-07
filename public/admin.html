@@ -103,7 +103,7 @@
 
     <div id="tab-zones" class="hidden">
       <h3>Faixas de taxa por distância</h3>
-      <p class="note">A distância é a da <b>rota de rua</b> (trajeto tipo Google Maps), não a linha reta. Padrão: até 5 km, até 15 km e até 20 km de rota; acima do limite de entrega, o site recusa a entrega e oferece retirada. A primeira faixa começa em 0 km e cada faixa começa onde a anterior termina — sem buraco nem sobreposição. Para excluir uma faixa, clique em <b>Excluir</b> — a faixa anterior é estendida sozinha. As alterações só valem depois de clicar em <b>Salvar faixas</b>.</p>
+      <p class="note">A distância é a da <b>rota de rua</b> (trajeto tipo Google Maps), não a linha reta. <b>Quem decide é você:</b> monte as faixas que quiser — por exemplo 0–5, 5–10, 10–15, 15–20, 20–30 km ou a última faixa <b>sem limite</b> para entregar longe. Os valores atuais são só um exemplo inicial editável, sem teto fixo do sistema. A primeira faixa começa em 0 km e cada faixa começa onde a anterior termina — sem buraco nem sobreposição. Deixe o “Até (km)” da última faixa vazio para ela ficar aberta; preenchendo, o site só entrega até ali e depois oferece retirada. Ao clicar em <b>Salvar faixas</b>, o site passa a usar as faixas e valores novos na hora, sem republicar.</p>
       <div id="zoneList"></div>
       <p><button id="zoneAdd" type="button" class="ghost">+ Adicionar faixa</button>
       <button id="zoneSave" type="button">Salvar faixas</button></p>
@@ -125,8 +125,7 @@
       <p><a id="sReceiptTest" class="btn ghost" href="/receipt/test?width=80" target="_blank" rel="noopener">Imprimir comanda de teste</a></p>
       <h3 style="margin-top:24px">Entrega por rota de rua</h3>
       <p id="sMapsStatus" class="note">Verificando configuração…</p>
-      <label>Limite de entrega (km de rota)</label><input id="sMaxDeliveryKm" type="number" step="0.5" min="1" max="100">
-      <p class="note">Acima desse limite o site recusa a entrega e oferece retirada. Padrão: 20 km de rota. O ponto da loja abaixo precisa ser o endereço exato — hoje ainda é o centro do bairro.</p>
+      <p class="note">Até onde a Pancho entrega é definido nas <b>faixas da aba Taxas de entrega</b>: feche a última faixa no km que quiser ou deixe sem limite. O ponto da loja abaixo precisa ser o endereço exato — hoje ainda é o centro do bairro.</p>
       <label>Latitude da loja</label><input id="sLat">
       <label>Longitude da loja</label><input id="sLng">
       <label>Endereço</label><input id="sAddress">
