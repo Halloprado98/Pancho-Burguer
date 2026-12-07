@@ -35,7 +35,7 @@ WhatsApp (47) 98849-3651 — Ter a Dom, a partir das 18h.
   (`/receipt/:id`); botão "Avisar o cliente no WhatsApp" em cada etapa;
   pedido de balcão buscando cliente já cadastrado; financeiro (faturamento
   do dia e do mês, ticket médio, mais vendidos, por forma de pagamento);
-  edição de cardápio; editor de faixas de entrega com validação de
+  aba Clientes (busca, histórico, total gasto, ticket médio, edição, observações/promoção e senha temporária); edição de cardápio; editor de faixas de entrega com validação de
   continuidade (primeira faixa em 0 km, sem buraco nem sobreposição);
   ajustes (WhatsApp, chave Pix, ponto da loja).
 - **Visual** — humanizado: papel kraft, terracota e sálvia, títulos
@@ -128,3 +128,46 @@ com webhook**:
 O login do cliente e do dono é guardado no Postgres (tabela `sessions`), não
 na memória do servidor: o plano gratuito do Render dorme e reinicia, e o
 armazenamento em memória perdia todos os logins a cada reinício.
+
+
+## Esqueci minha senha e aba Clientes
+
+O login do cliente é **celular cadastrado + senha**. Em "Minha conta" há
+"Esqueci minha senha": o cliente informa o WhatsApp cadastrado e a resposta
+é sempre genérica (não revela se o número existe), com limite de
+3 solicitações por hora por conta.
+
+Não há hoje provedor de WhatsApp Business API/SMS configurado, então o
+envio **não é automático** — é assistido pelo dono, sem fingir envio:
+
+1. A solicitação aparece na aba **Clientes** do painel ("Senha temporária
+   solicitada").
+2. O dono clica em **Gerar senha temporária**. A temporária é simples de
+   digitar (`pancho` + 6 dígitos aleatórios), exclusiva daquela conta,
+   guardada só como hash, válida por 30 minutos e uma única vez — nunca é
+   uma senha fixa igual para todos.
+3. O painel abre o WhatsApp do cliente com a mensagem pronta: entrar com o
+   celular cadastrado + a temporária e criar uma nova senha ao entrar. Sem
+   trocar a senha, o cliente não consegue fazer pedido.
+
+Para envio automático futuro, contrate um provedor de WhatsApp/SMS e
+configure no Render:
+
+- `PASSWORD_RESET_WEBHOOK_URL` — URL da ponte/webhook do provedor que
+  recebe `POST` JSON com `type`, `phone`, `name`, `temporary_password`,
+  `expires_at` e `message`, e entrega por WhatsApp/SMS.
+- `PASSWORD_RESET_WEBHOOK_TOKEN` — token opcional enviado como
+  `Authorization: Bearer …` para essa ponte.
+
+Com o webhook configurado, a solicitação gera a temporária e chama o
+webhook; se ele falhar, a solicitação volta a ficar visível para o dono
+enviar pelo `wa.me`.
+
+Na aba **Clientes**, o dono vê todos os clientes (busca por nome/WhatsApp),
+endereço, cadastro, quantidade de pedidos, total gasto, ticket médio,
+último pedido e histórico resumido. Dá para adicionar/editar cliente
+(telefone duplicado é recusado com mensagem), anotar observações e
+promoção personalizada e enviar a oferta pelo WhatsApp. A promoção **não**
+é descontada automaticamente no pedido — aplicar desconto mexeria no
+cálculo de total/Pix/troco, então ela é combinada com o cliente por
+enquanto.
