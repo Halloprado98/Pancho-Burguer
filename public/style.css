@@ -104,3 +104,27 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-a
 .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;box-shadow:var(--shadow)}
 .stat b{font-size:1.4rem;color:var(--terra);display:block}
 .hidden{display:none!important}
+
+/* Menu lateral, Turbine, Google */
+.side-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:45}
+.side-drawer{position:fixed;left:0;top:0;bottom:0;width:min(360px,92vw);background:var(--card);z-index:50;
+  box-shadow:4px 0 20px rgba(0,0,0,.25);padding:0 18px 24px;overflow-y:auto;transform:translateX(-105%);transition:transform .25s ease}
+.side-drawer.open{transform:none}
+.side-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 0 10px;border-bottom:2px dashed var(--line)}
+.open-status{font-weight:bold;color:#b03a2e;border:1.5px solid currentColor;border-radius:8px;padding:6px 10px;text-align:center}
+.open-status.open{color:var(--sage)}
+.side-nav{display:flex;flex-direction:column;margin:10px 0}
+.side-nav button,.side-nav a{background:transparent;color:var(--ink);border:none;border-bottom:1px solid var(--line);
+  border-radius:0;text-align:left;padding:13px 6px;font-size:1.05rem;text-decoration:none}
+.side-nav button:hover,.side-nav a:hover{background:var(--paper);color:var(--terra)}
+.side-info h3{color:var(--terra);margin:16px 0 4px;font-size:1rem}
+.side-info p{margin:4px 0}
+.google-btn{display:block;text-align:center;background:#fff;color:#333;border-color:#ccc;text-decoration:none;font-weight:bold}
+.google-btn:hover{background:#f1f1f1}
+.google-btn.disabled{opacity:.55;pointer-events:none}
+.turbine{margin:14px 0}
+.turbine-list{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px}
+.turbine-card{flex:0 0 140px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:4px}
+.turbine-card img{width:100%;height:80px;object-fit:cover;border-radius:8px}
+.turbine-card b{font-size:.92rem;line-height:1.25}
+.turbine-card button{align-self:flex-end;width:36px;height:36px;border-radius:50%;padding:0;font-size:1.2rem;background:var(--sage);border-color:var(--sage)}
