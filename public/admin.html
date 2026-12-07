@@ -51,7 +51,7 @@
 
     <div id="tab-customers" class="hidden">
       <h3>Clientes cadastrados</h3>
-      <p class="note">Veja quem já pediu, quanto gastou e o histórico. Para recuperar a senha de um cliente, gere a senha temporária e envie pelo WhatsApp — ele entra com o celular cadastrado + a temporária e troca a senha ao entrar.</p>
+      <p class="note">Veja quem já pediu, quanto gastou, o histórico e o saldo de pontos. A recuperação de senha do cliente é automática por e-mail (ou login com Google); a senha temporária abaixo é só emergência.</p>
       <label>Buscar cliente</label>
       <input id="customerSearch" placeholder="Nome ou WhatsApp">
       <div id="customerList" style="margin-top:12px"></div>
@@ -63,6 +63,7 @@
         <div>
           <label>Nome</label><input id="cuName">
           <label>WhatsApp (com DDD)</label><input id="cuPhone" placeholder="(47) 9 8888-8888">
+          <label>E-mail</label><input id="cuEmail" type="email" placeholder="cliente@email.com">
           <label>Rua</label><input id="cuStreet">
           <label>Número</label><input id="cuNumber">
         </div>
@@ -73,7 +74,7 @@
           <label>Promoção personalizada</label><textarea id="cuPromo" rows="2" placeholder="Ex.: 10% no próximo pedido, frete grátis no sábado…"></textarea>
         </div>
       </div>
-      <p class="note">Cliente novo criado aqui recebe uma senha temporária pelo WhatsApp para entrar com o celular cadastrado e criar a senha dele. A promoção fica anotada aqui e pode ser enviada pelo WhatsApp; ela não é descontada automaticamente no pedido.</p>
+      <p class="note">Cliente novo pode entrar com Google ou recuperar a senha pelo e-mail cadastrado. A promoção fica anotada aqui e pode ser enviada pelo WhatsApp.</p>
       <p style="margin-top:12px"><button id="cuSave" type="button">Salvar cliente</button>
       <button id="cuCancel" type="button" class="ghost">Cancelar / Novo cliente</button></p>
       <p id="cuMsg" class="note"></p>
@@ -91,7 +92,7 @@
         <img id="pImgPreview" alt="Pré-visualização da foto do produto" class="hidden" style="width:100%;max-width:280px;height:160px;object-fit:cover;border-radius:10px;border:1px solid var(--line)">
         <label>ou foto por URL (opcional)</label><input id="pImg" placeholder="https://…">
         <p class="note">Se preencher a URL, ela vale no lugar da foto do aparelho. Deixe em branco para usar a foto da categoria.</p>
-        <label><input type="checkbox" id="pFrom" style="width:auto"> Preço "a partir de"</label><label><input type="checkbox" id="pActive" checked style="width:auto"> Ativo no cardápio</label>
+        <label><input type="checkbox" id="pFrom" style="width:auto"> Preço "a partir de"</label><label><input type="checkbox" id="pActive" checked style="width:auto"> Ativo no cardápio</label><label><input type="checkbox" id="pTurbine" style="width:auto"> Mostrar no “Turbine seu pedido”</label>
         <p style="margin-top:12px"><button id="pSave" type="button">Salvar produto</button>
         <button id="pCancel" type="button" class="ghost">Cancelar / Novo produto</button></p>
         <p id="pMsg" class="note"></p></div>
@@ -118,6 +119,13 @@
       <label>Longitude da loja</label><input id="sLng">
       <label>Endereço</label><input id="sAddress">
       <label>Horários</label><input id="sHours">
+      <h3 style="margin-top:24px">Programa de pontos</h3>
+      <p class="note">Desativado por padrão. Só ative quando decidir a regra: o desconto sai do subtotal (sem a taxa de entrega) e os pontos entram quando o pedido é entregue.</p>
+      <label><input type="checkbox" id="sPointsEnabled" style="width:auto"> Ativar programa de pontos</label>
+      <label>Pontos por real gasto</label><input id="sPointsPerReal" type="number" step="0.1" min="0">
+      <label>Valor de desconto por ponto (R$)</label><input id="sPointsValue" type="number" step="0.01" min="0">
+      <label>Mínimo de pontos para resgatar</label><input id="sPointsMin" type="number" step="1" min="0">
+      <label>Validade dos pontos em dias (0 = não vencem)</label><input id="sPointsValidity" type="number" step="1" min="0">
       <p style="margin-top:12px"><button id="sSave" type="button">Salvar ajustes</button></p>
       <p id="sMsg" class="note"></p>
     </div>
