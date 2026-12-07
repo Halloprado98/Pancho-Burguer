@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const {
   validNewPassword, pointsCashbackPercent, pointsRedemption, loginLockMinutes,
-  verifyMercadoPagoSignature, pixPaymentMatchesOrder, receiptWidthMm,
+  verifyMercadoPagoSignature, pixPaymentMatchesOrder, receiptWidthMm, productAvailable, estimatedMinutes, requiredMinOrderCents, toCsv,
 } = require('../lib/pancho-rules');
 
 test('senha nova mínima de 8, antiga curta não é validada aqui', () => {
@@ -51,4 +51,30 @@ test('largura da comanda', () => {
   assert.equal(receiptWidthMm('58'), 58);
   assert.equal(receiptWidthMm(80), 80);
   assert.equal(receiptWidthMm(999), 80);
+});
+
+test('estoque simples e esgotado hoje', () => {
+  assert.equal(productAvailable({ active: true, stock_quantity: null }, '2026-12-07'), true);
+  assert.equal(productAvailable({ active: true, stock_quantity: 0 }, '2026-12-07'), false);
+  assert.equal(productAvailable({ active: true, stock_quantity: 3, sold_out_date: '2026-12-07' }, '2026-12-07'), false);
+  assert.equal(productAvailable({ active: true, stock_quantity: 3, sold_out_date: '2026-12-06' }, '2026-12-07'), true);
+  assert.equal(productAvailable({ active: false, stock_quantity: 3 }, '2026-12-07'), false);
+});
+
+test('tempo estimado é faixa aproximada', () => {
+  assert.deepEqual(estimatedMinutes({ prepMinutes: 25, pickup: true }), { min: 25, max: 35, label: '25–35 min' });
+  assert.deepEqual(estimatedMinutes({ prepMinutes: 25, routeMinutes: 17 }), { min: 42, max: 57, label: '42–57 min' });
+});
+
+test('pedido mínimo desligado por padrão e longe configurável', () => {
+  assert.equal(requiredMinOrderCents({ routeKm: 30 }), 0);
+  assert.equal(requiredMinOrderCents({ routeKm: 10, minOrderCents: 3000, minOrderFarCents: 9000, minOrderFarKm: 15 }), 3000);
+  assert.equal(requiredMinOrderCents({ routeKm: 18, minOrderCents: 3000, minOrderFarCents: 9000, minOrderFarKm: 15 }), 9000);
+  assert.equal(requiredMinOrderCents({ deliveryType: 'pickup', routeKm: 30, minOrderCents: 3000, minOrderFarCents: 9000 }), 3000);
+});
+
+test('CSV escapa aspas e fórmula', () => {
+  const csv = toCsv([['nome', 'obs'], ['=perigo', 'a"b;c']]);
+  assert.ok(csv.includes("\"'=perigo\""));
+  assert.ok(csv.includes('"a""b;c"'));
 });
