@@ -35,6 +35,7 @@ test('rota maior que a reta muda de faixa (exemplo Jaraguá/Schroeder)', async (
     { fetchImpl, googleApiKey: '', osrmMinIntervalMs: 0 });
   assert.equal(route.provider, 'osrm');
   assert.equal(route.km, 8.7);
+  assert.equal(route.duration_minutes, 15);
   assert.equal(matchDeliveryZone(DEFAULT_DELIVERY_ZONES, route.km).fee_cents, 1200);
 });
 
@@ -61,6 +62,7 @@ test('Google Maps tem preferência quando há chave', async () => {
     { fetchImpl, googleApiKey: 'chave-teste', osrmMinIntervalMs: 0 });
   assert.equal(route.provider, 'google');
   assert.equal(route.km, 13.3);
+  assert.equal(route.duration_minutes, 17);
   assert.match(seenUrl, /routes\.googleapis\.com/);
   assert.equal(seenHeaders['X-Goog-FieldMask'], 'routes.distanceMeters,routes.duration');
   assert.equal(matchDeliveryZone(DEFAULT_DELIVERY_ZONES, route.km).fee_cents, 1200);
