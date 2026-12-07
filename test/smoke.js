@@ -38,12 +38,15 @@ function waitForServer(proc) {
     let r = await req('/api/storefront');
     assert.strictEqual(r.status, 200);
     assert.strictEqual(r.json.products.length, 72, 'expected 72 products, got ' + r.json.products.length);
-    assert.strictEqual(r.json.zones.length, 4);
+    assert.strictEqual(r.json.zones, undefined, 'delivery zones must not be exposed to customers');
     assert.strictEqual(r.json.whatsapp, '5547988493651');
-    console.log('storefront: 72 products, 4 zones OK');
+    console.log('storefront: 72 products, zones hidden from customers OK');
 
     r = await req('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({ lat: -26.475, lng: -48.96 }) });
-    assert.strictEqual(r.json.fee_cents, 500, '0.3km should be R$5 zone');
+    assert.strictEqual(r.json.fee_cents, 500, 'nearby address should have R$5 fee');
+    assert.strictEqual(r.json.zone, undefined, 'estimate must not expose the delivery zone');
+    assert.strictEqual(r.json.zone_label, undefined, 'estimate must not expose the delivery zone label');
+    assert.strictEqual(r.json.distance_km, undefined, 'estimate must not expose distance to customers');
     console.log('estimate ~0.3km -> R$5 OK');
 
     r = await req('/api/estimate-delivery', { method: 'POST', body: JSON.stringify({}) });
@@ -106,6 +109,7 @@ function waitForServer(proc) {
     assert.strictEqual(r.status, 200);
     assert.ok(r.json.finance.total_orders >= 2);
     assert.ok(r.json.finance.best_sellers.some((b) => b.name === 'Bacon Burguer'));
+    assert.strictEqual(r.json.zones.length, 4, 'owner panel must keep seeing delivery zones');
     console.log('admin finance OK, orders:', r.json.finance.total_orders);
 
     console.log('SMOKE TEST PASSED');
