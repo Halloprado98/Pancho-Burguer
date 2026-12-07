@@ -8,7 +8,7 @@ const bcrypt = require('bcryptjs');
 const path = require('path');
 const crypto = require('crypto');
 const { pool, init } = require('./db/db');
-const { validNewPassword, pointsCashbackPercent, pointsRedemption, loginLockMinutes, verifyMercadoPagoSignature, pixPaymentMatchesOrder, receiptWidthMm } = require('./lib/pancho-rules');
+const { validNewPassword, pointsCashbackPercent, pointsRedemption, loginLockMinutes, verifyMercadoPagoSignature, pixPaymentMatchesOrder, receiptWidthMm, productAvailable, estimatedMinutes, requiredMinOrderCents, toCsv } = require('./lib/pancho-rules');
 const { matchDeliveryZone, routeDistanceKm } = require('./lib/delivery-route');
 
 const app = express();
@@ -19,6 +19,8 @@ if (!process.env.ADMIN_PASSWORD) {
 }
 
 app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin'); next(); });
 app.use(express.json({ limit: '5mb' })); // 5 MB: fotos de produto vão como data URL (reduzidas no navegador) e ficam salvas no banco, que persiste no plano gratuito — o disco do Render Free não persiste.
 app.use(express.urlencoded({ extended: true }));
 // Sessões guardadas no Postgres (tabela "sessions"), não na memória:
@@ -60,9 +62,58 @@ const digits = (s) => String(s || '').replace(/\D/g, '');
 
 async function getSettings() {
   const { rows } = await pool.query('SELECT key, value FROM settings');
-  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10', receipt_width_mm: '80' };
+  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10', receipt_width_mm: '80', prep_minutes: '25', min_order_cents: '0', min_order_far_cents: '0', min_order_far_km: '15', shop_point_confirmed: 'false', domain_configured: 'false', hosting_paid: 'false', photos_real_confirmed: 'false' };
   for (const r of rows) s[r.key] = r.value;
   return s;
+}
+
+function todaySaoPaulo() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+function operationConfig(settings) {
+  return {
+    prep_minutes: Math.min(180, Math.max(5, Math.round(Number(settings.prep_minutes) || 25))),
+    min_order_cents: Math.max(0, Math.round(Number(settings.min_order_cents) || 0)),
+    min_order_far_cents: Math.max(0, Math.round(Number(settings.min_order_far_cents) || 0)),
+    min_order_far_km: Math.max(0, Number(settings.min_order_far_km ?? 15) || 0),
+  };
+}
+async function logException(type, { orderId = null, phone = null, details = '' } = {}) {
+  try {
+    await pool.query('INSERT INTO exception_events(type, order_id, customer_phone, details) VALUES($1,$2,$3,$4)',
+      [type, orderId, phone ? digits(phone) : null, String(details || '').slice(0, 500)]);
+  } catch (e) { /* relatório nunca derruba o pedido */ }
+}
+async function releaseReservedStock(lineItems) {
+  for (const it of lineItems || []) {
+    await pool.query('UPDATE products SET stock_quantity = stock_quantity + $2 WHERE id = $1 AND stock_quantity IS NOT NULL', [it.id, it.qty]).catch(() => {});
+  }
+}
+async function reserveStock(lineItems) {
+  const reserved = [];
+  const today = todaySaoPaulo();
+  for (const it of lineItems || []) {
+    const { rows } = await pool.query(
+      `UPDATE products SET stock_quantity = CASE WHEN stock_quantity IS NULL THEN NULL ELSE stock_quantity - $2 END
+        WHERE id = $1 AND active = TRUE
+          AND (sold_out_date IS NULL OR sold_out_date <> $3::date)
+          AND (stock_quantity IS NULL OR stock_quantity >= $2)
+        RETURNING id, name`,
+      [it.id, it.qty, today]);
+    if (!rows.length) {
+      await releaseReservedStock(reserved);
+      throw Object.assign(new Error(`“${it.name}” está esgotado/indisponível agora. Tire esse item da sacola e tente de novo.`),
+        { status: 400, code: 'unavailable', product_name: it.name });
+    }
+    reserved.push(it);
+  }
+}
+async function restoreStockForOrder(order) {
+  if (!order || order.stock_restored) return;
+  let items = [];
+  try { items = JSON.parse(order.items_json || '[]'); } catch (e) { items = []; }
+  await releaseReservedStock(items);
+  await pool.query('UPDATE orders SET stock_restored = TRUE WHERE id = $1', [order.id]).catch(() => {});
 }
 
 // ---------- Google / e-mail / pontos ----------
@@ -172,6 +223,8 @@ async function expireUnpaidPixOrders() {
   for (const order of rows) {
     await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [order.id, 'cancelled']);
     await reversePointsForCancel(order);
+    await restoreStockForOrder(order);
+    await logException('pix_expired', { orderId: order.id, phone: order.customer_phone, details: 'Pix não pago expirou e o pedido foi cancelado automaticamente.' });
   }
   return rows.length;
 }
@@ -318,10 +371,10 @@ async function deliveryQuote(settings, zones, lat, lng) {
     { lat: Number(settings.shop_lat), lng: Number(settings.shop_lng) },
     { lat: Number(lat), lng: Number(lng) }
   );
-  if (!route) return { fee_cents: null, route_km: null, route_provider: null, out_of_area: false, route_failed: true };
+  if (!route) return { fee_cents: null, route_km: null, route_provider: null, route_minutes: null, out_of_area: false, route_failed: true };
   const zone = matchDeliveryZone(zones, route.km);
-  if (!zone) return { fee_cents: null, route_km: route.km, route_provider: route.provider, out_of_area: true, route_failed: false };
-  return { fee_cents: zone.fee_cents, route_km: route.km, route_provider: route.provider, out_of_area: false, route_failed: false };
+  if (!zone) return { fee_cents: null, route_km: route.km, route_provider: route.provider, route_minutes: route.duration_minutes ?? null, out_of_area: true, route_failed: false };
+  return { fee_cents: zone.fee_cents, route_km: route.km, route_provider: route.provider, route_minutes: route.duration_minutes ?? null, out_of_area: false, route_failed: false };
 }
 
 function validateZones(zones) {
@@ -499,11 +552,14 @@ async function geocodeAddress(address) {
 // ---------- storefront API ----------
 app.get('/api/storefront', async (req, res) => {
   const [products, settings] = await Promise.all([
-    pool.query('SELECT id, name, description, price_cents, category, price_from, active, image_key, turbine FROM products WHERE active = TRUE ORDER BY category, name'),
+    pool.query('SELECT id, name, description, price_cents, category, price_from, active, image_key, turbine, stock_quantity, sold_out_date FROM products WHERE active = TRUE ORDER BY category, name'),
     getSettings(),
   ]);
+  const today = todaySaoPaulo();
   res.json({
-    products: products.rows,
+    products: products.rows.map((prod) => ({ ...prod, available: productAvailable(prod, today), sold_out_today: !productAvailable(prod, today) })),
+    operation: operationConfig(settings),
+    estimated_pickup: estimatedMinutes({ prepMinutes: operationConfig(settings).prep_minutes, pickup: true }),
     whatsapp: settings.whatsapp,
     pix_key: settings.pix_key,
     pix_name: settings.pix_name,
@@ -532,15 +588,21 @@ app.post('/api/estimate-delivery', async (req, res) => {
     else geocodeFailed = true;
   }
   if (la === null || lo === null || Number.isNaN(la) || Number.isNaN(lo)) {
-    return res.json({ fee_cents: null, geocode_failed: geocodeFailed,
+    if (geocodeFailed) await logException('address_problem', { details: 'Endereço não encontrado no mapa ao estimar entrega.' });
+    return res.json({ fee_cents: null, geocode_failed: geocodeFailed, estimated: estimatedMinutes({ prepMinutes: operationConfig(settings).prep_minutes }),
       message: geocodeFailed
         ? 'Não encontrei esse endereço no mapa — confira rua, número e cidade e tente de novo.'
         : 'Taxa de entrega a combinar no WhatsApp.' });
   }
   const quote = await deliveryQuote(settings, zones, la, lo);
+  if (quote.out_of_area || quote.route_failed) {
+    await logException('address_problem', { details: quote.out_of_area ? 'Endereço fora da área configurada ao estimar entrega.' : 'Rota não calculada ao estimar entrega.' });
+  }
   // Cliente vê só o valor da taxa: sem faixa, sem distância, sem provedor.
   res.json({
     fee_cents: quote.fee_cents,
+    estimated: estimatedMinutes({ prepMinutes: operationConfig(settings).prep_minutes, routeMinutes: quote.route_minutes }),
+    min_order_far_applies: quote.route_km !== null && quote.route_km >= operationConfig(settings).min_order_far_km && operationConfig(settings).min_order_far_cents > 0,
     lat: la, lng: lo,
     out_of_area: quote.out_of_area,
     route_failed: quote.route_failed,
@@ -912,15 +974,25 @@ async function buildOrder(reqBody, customer, options = {}) {
   if (!Array.isArray(items) || items.length === 0) throw Object.assign(new Error('Sacola vazia.'), { status: 400 });
   if (!['pix', 'cash', 'card'].includes(payment_method)) throw Object.assign(new Error('Forma de pagamento inválida.'), { status: 400 });
 
-  const ids = items.map((i) => Number(i.id));
-  const { rows } = await pool.query(`SELECT id, name, price_cents FROM products WHERE id = ANY($1) AND active = TRUE`, [ids]);
+  const merged = new Map();
+  for (const it of items) {
+    const id = Number(it.id);
+    const qty = Math.max(1, Math.min(99, Math.round(Number(it.qty) || 1)));
+    merged.set(id, Math.min(99, (merged.get(id) || 0) + qty));
+  }
+  const ids = [...merged.keys()];
+  const { rows } = await pool.query(`SELECT id, name, price_cents, active, stock_quantity, sold_out_date FROM products WHERE id = ANY($1)`, [ids]);
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const today = todaySaoPaulo();
   let subtotal = 0;
   const lineItems = [];
-  for (const it of items) {
-    const p = byId.get(Number(it.id));
-    const qty = Math.max(1, Math.min(99, Number(it.qty) || 1));
-    if (!p) throw Object.assign(new Error('Um item da sacola não está mais disponível.'), { status: 400 });
+  for (const [id, qty] of merged.entries()) {
+    const p = byId.get(id);
+    if (!p || !productAvailable(p, today) || (p.stock_quantity !== null && p.stock_quantity !== undefined && qty > Number(p.stock_quantity))) {
+      const name = p ? p.name : 'Um item da sacola';
+      throw Object.assign(new Error(`“${name}” está esgotado/indisponível agora. Tire esse item da sacola e tente de novo.`),
+        { status: 400, code: 'unavailable', product_name: name });
+    }
     subtotal += p.price_cents * qty;
     lineItems.push({ id: p.id, name: p.name, price_cents: p.price_cents, qty });
   }
@@ -928,7 +1000,7 @@ async function buildOrder(reqBody, customer, options = {}) {
   const settings = await getSettings();
   const zones = await getZones();
   let fee = null, la = lat ?? null, lo = lng ?? null;
-  let routeKm = null, routeProvider = null;
+  let routeKm = null, routeProvider = null, routeMinutes = null;
   if (delivery_type === 'pickup') {
     fee = 0;
   } else {
@@ -938,7 +1010,7 @@ async function buildOrder(reqBody, customer, options = {}) {
     }
     if (la !== null && lo !== null && Number.isFinite(Number(la)) && Number.isFinite(Number(lo))) {
       const quote = await deliveryQuote(settings, zones, la, lo);
-      routeKm = quote.route_km; routeProvider = quote.route_provider;
+      routeKm = quote.route_km; routeProvider = quote.route_provider; routeMinutes = quote.route_minutes;
       if (quote.out_of_area && !options.allowOutOfArea) {
         throw Object.assign(new Error(OUT_OF_AREA_MESSAGE), { status: 400, code: 'out_of_area' });
       }
@@ -960,6 +1032,20 @@ async function buildOrder(reqBody, customer, options = {}) {
     pointsDiscount = redemption.discountCents;
     pointsRedeemed = redemption.pointsRedeemed;
   }
+  const operation = operationConfig(settings);
+  if (!options.manual) {
+    const requiredMin = requiredMinOrderCents({
+      deliveryType: delivery_type, routeKm,
+      minOrderCents: operation.min_order_cents,
+      minOrderFarCents: operation.min_order_far_cents,
+      minOrderFarKm: operation.min_order_far_km,
+    });
+    if (requiredMin > 0 && subtotal < requiredMin) {
+      throw Object.assign(new Error(`Pedido mínimo de ${BRL(requiredMin)} para esse endereço. Faltam ${BRL(requiredMin - subtotal)} em itens.`),
+        { status: 400, code: 'min_order' });
+    }
+  }
+  const estimated = estimatedMinutes({ prepMinutes: operation.prep_minutes, routeMinutes, pickup: delivery_type === 'pickup' });
   const total = subtotal - pointsDiscount + (fee || 0);
 
   let change = null, cashAmount = null;
@@ -968,7 +1054,7 @@ async function buildOrder(reqBody, customer, options = {}) {
     if (!cashAmount || cashAmount < total) throw Object.assign(new Error(`O valor em dinheiro (${BRL(cashAmount || 0)}) é menor que o total (${BRL(total)}).`), { status: 400 });
     change = cashAmount - total;
   }
-  return { lineItems, subtotal, fee, total, change, cashAmount, la, lo, customer, settings, pointsDiscount, pointsRedeemed, routeKm, routeProvider };
+  return { lineItems, subtotal, fee, total, change, cashAmount, la, lo, customer, settings, pointsDiscount, pointsRedeemed, routeKm, routeProvider, routeMinutes, estimated };
 }
 
 app.post('/api/orders', async (req, res) => {
@@ -987,6 +1073,7 @@ app.post('/api/orders', async (req, res) => {
     if (clientRequestId) {
       const existing = await pool.query('SELECT * FROM orders WHERE client_request_id = $1 ORDER BY id LIMIT 1', [clientRequestId]);
       if (existing.rows.length) {
+        await logException('duplicate_blocked', { orderId: existing.rows[0].id, phone: existing.rows[0].customer_phone, details: 'Reenvio duplicado bloqueado; retornou o pedido já criado.' });
         const order = await refreshMercadoPagoOrder(existing.rows[0]);
         const settings = await getSettings();
         return res.json({
@@ -994,6 +1081,7 @@ app.post('/api/orders', async (req, res) => {
           order_id: order.id, total_cents: order.total_cents, delivery_fee_cents: order.delivery_fee_cents,
           points_discount_cents: order.points_discount_cents, points_redeemed: order.points_redeemed,
           change_cents: order.change_cents, pix_key: settings.pix_key, pix_name: settings.pix_name,
+          estimated: order.estimated_minutes_min ? { min: order.estimated_minutes_min, max: order.estimated_minutes_max, label: `${order.estimated_minutes_min}–${order.estimated_minutes_max} min` } : null,
           pix: publicPix(order, settings),
           whatsapp_link: waLink(settings.whatsapp, `Olá! Fiz o pedido #${order.id} na Pancho Artesanal Burguer.\nTotal: ${BRL(order.total_cents)}`),
         });
@@ -1012,17 +1100,20 @@ app.post('/api/orders', async (req, res) => {
       return res.status(400).json({ error: 'Não consegui calcular a taxa de entrega desse endereço, então não dá para gerar o Pix com o valor exato. Confira o endereço ou use a localização.' });
     }
     const pixExpiresAt = b.payment_method === 'pix' ? new Date(Date.now() + pixExpirationMinutes() * 60000) : null;
+    await reserveStock(built.lineItems);
     let rows;
     try {
       ({ rows } = await pool.query(
-        `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at, delivery_route_km, delivery_route_provider)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
+        `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at, delivery_route_km, delivery_route_provider, estimated_minutes_min, estimated_minutes_max)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING *`,
         [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount, built.pointsRedeemed, clientRequestId,
          b.payment_method === 'pix' ? (mercadoPagoConfigured() ? 'mercadopago' : 'manual') : null,
-         b.payment_method === 'pix' ? 'pending' : null, pixExpiresAt, built.routeKm, built.routeProvider]
+         b.payment_method === 'pix' ? 'pending' : null, pixExpiresAt, built.routeKm, built.routeProvider, built.estimated.min, built.estimated.max]
       ));
     } catch (e) {
+      await releaseReservedStock(built.lineItems);
       if (e.code === '23505' && clientRequestId) {
+        await logException('duplicate_blocked', { phone, details: 'Duplicado bloqueado pelo identificador do checkout.' });
         const existing = await pool.query('SELECT * FROM orders WHERE client_request_id = $1 ORDER BY id LIMIT 1', [clientRequestId]);
         if (existing.rows.length) {
           const order = existing.rows[0];
@@ -1065,10 +1156,12 @@ app.post('/api/orders', async (req, res) => {
     res.json({
       order_id: orderId, total_cents: built.total, delivery_fee_cents: built.fee, points_discount_cents: built.pointsDiscount, points_redeemed: built.pointsRedeemed,
       change_cents: built.change, pix_key: settings.pix_key, pix_name: settings.pix_name,
-      pix: publicPix(order, settings), pix_warning: pixWarning,
+      pix: publicPix(order, settings), pix_warning: pixWarning, estimated: built.estimated,
       whatsapp_link: waLink(settings.whatsapp, `Olá! Fiz o pedido #${orderId} na Pancho Artesanal Burguer.\nTotal: ${BRL(built.total)}${built.fee === null ? ' + taxa de entrega a combinar' : ''}\nPagamento: ${b.payment_method === 'pix' ? 'Pix' : b.payment_method === 'cash' ? `Dinheiro — vou pagar com ${BRL(built.cashAmount)} (troco de ${BRL(built.change)})` : 'Cartão na maquininha'}`),
     });
   } catch (e) {
+    if (e.code === 'unavailable') await logException('item_unavailable', { phone: digits((req.body || {}).customer_phone || ''), details: e.message });
+    if (e.code === 'out_of_area') await logException('address_problem', { phone: digits((req.body || {}).customer_phone || ''), details: 'Pedido recusado por endereço fora da área configurada.' });
     res.status(e.status || 500).json({ error: e.message || 'Não foi possível registrar o pedido.' });
   }
 });
@@ -1169,7 +1262,7 @@ app.get('/receipt/test', requireAdmin, async (req, res) => {
   };
   res.send(receiptHtml(sample, settings, width, true));
 });
-app.get('/receipt/:id', async (req, res) => {
+app.get('/receipt/:id', requireAdmin, async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [req.params.id]);
   if (!rows.length) return res.status(404).send('Pedido não encontrado.');
   const settings = await getSettings();
@@ -1196,7 +1289,7 @@ app.post('/api/admin/logout', (req, res) => { req.session.admin = null; res.json
 app.get('/api/admin/data', requireAdmin, async (req, res) => {
   await expireUnpaidPixOrders().catch(() => {});
   const monthParam = String(req.query.month || '');
-  const [orders, products, customers, settings, zones] = await Promise.all([
+  const [orders, products, customers, settings, zones, exceptions] = await Promise.all([
     pool.query('SELECT * FROM orders ORDER BY id DESC LIMIT 1000'),
     pool.query('SELECT * FROM products ORDER BY category, name'),
     pool.query(`
@@ -1215,6 +1308,7 @@ app.get('/api/admin/data', requireAdmin, async (req, res) => {
        ORDER BY c.name`),
     getSettings(),
     getZones(),
+    pool.query('SELECT * FROM exception_events ORDER BY id DESC LIMIT 200').catch(() => ({ rows: [] })),
   ]);
   // O faturamento "do mês" nunca apaga o histórico: os pedidos ficam todos no
   // banco e o dono escolhe o mês (?month=AAAA-MM). Sem parâmetro, é o mês atual.
@@ -1257,6 +1351,30 @@ app.get('/api/admin/data', requireAdmin, async (req, res) => {
       password_reset_pending: !!c.password_reset_requested_at,
     })),
     settings, zones,
+    exceptions: (() => {
+      const labels = { pix_expired: 'Pix expirado/não pago', cancelled_after_ready: 'Cancelado depois de pronto', address_problem: 'Endereço problemático', duplicate_blocked: 'Duplicado bloqueado', item_unavailable: 'Item indisponível tentado' };
+      const counts = {};
+      for (const e of exceptions.rows) counts[e.type] = (counts[e.type] || 0) + 1;
+      const byPhone = {};
+      for (const e of exceptions.rows) if (e.customer_phone) byPhone[e.customer_phone] = (byPhone[e.customer_phone] || 0) + 1;
+      const repeat = Object.entries(byPhone).filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([phone, n]) => ({ phone, count: n }));
+      return {
+        counts: Object.entries(counts).map(([type, count]) => ({ type, label: labels[type] || type, count })),
+        recent: exceptions.rows.slice(0, 50).map((e) => ({ ...e, label: labels[e.type] || e.type })),
+        repeat_customers: repeat,
+      };
+    })(),
+    readiness: [
+      { key: 'google', label: 'Login com Google', done: googleConfigured(), hint: googleConfigured() ? 'Configurado' : 'Criar projeto/credencial no Google Cloud e colar variáveis no Render' },
+      { key: 'email', label: 'Recuperação de senha por e-mail', done: emailConfigured(), hint: emailConfigured() ? 'Configurado' : 'Criar Resend/Brevo, verificar domínio e colar variáveis no Render' },
+      { key: 'mercado_pago', label: 'Pix automático Mercado Pago', done: mercadoPagoConfigured(), hint: mercadoPagoConfigured() ? 'Configurado' : 'Conta/aplicação da Pancho + token e segredo do webhook só no Render' },
+      { key: 'pix_manual', label: 'Chave Pix manual (fallback)', done: !!(settings.pix_key && settings.pix_name), hint: settings.pix_key ? 'Chave cadastrada' : 'Cadastrar chave e titular nos Ajustes' },
+      { key: 'shop_point', label: 'Ponto exato da loja no mapa', done: String(settings.shop_point_confirmed) === 'true', hint: 'Confirmar latitude/longitude exatas com o dono e marcar nos Ajustes' },
+      { key: 'photos', label: 'Fotos reais dos produtos', done: String(settings.photos_real_confirmed) === 'true' || (products.rows.length > 0 && products.rows.every((prod) => !!prod.image_key)), hint: `${products.rows.filter((prod) => !!prod.image_key).length}/${products.rows.length} produtos com foto própria; pedir fotos reais ao dono` },
+      { key: 'domain', label: 'Domínio próprio', done: String(settings.domain_configured) === 'true', hint: 'Comprar panchoburguer.com.br no nome do dono após aprovação e apontar DNS' },
+      { key: 'hosting', label: 'Hospedagem paga sempre ligada', done: String(settings.hosting_paid) === 'true', hint: 'Trocar Render Free pela instância paga mais barata no go-live' },
+      { key: 'admin_password', label: 'Senha definitiva do admin', done: !!process.env.ADMIN_PASSWORD, hint: process.env.ADMIN_PASSWORD ? 'Senha definida no ambiente' : 'Definir senha forte no Render; não usar demonstração' },
+    ],
     integrations: {
       mercado_pago_configured: mercadoPagoConfigured(),
       mercado_pago_webhook_secret_configured: !!process.env.MERCADO_PAGO_WEBHOOK_SECRET,
@@ -1281,7 +1399,13 @@ app.post('/api/admin/orders/:id/status', requireAdmin, async (req, res) => {
   await pool.query('UPDATE orders SET status = $1 WHERE id = $2', [status, o.id]);
   await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [o.id, status]);
   if (status === 'delivered') await awardPointsForOrder({ ...o, status });
-  if (status === 'cancelled') await reversePointsForCancel(o);
+  if (status === 'cancelled' && o.status !== 'cancelled') {
+    await reversePointsForCancel(o);
+    await restoreStockForOrder(o);
+    if (['preparing', 'out'].includes(o.status)) {
+      await logException('cancelled_after_ready', { orderId: o.id, phone: o.customer_phone, details: `Cancelado depois de entrar em preparo/entrega (estava: ${o.status}).` });
+    }
+  }
   const settings = await getSettings();
   const updated = { ...o, status };
   res.json({ ok: true, whatsapp_link: waLink(o.customer_phone, orderWhatsAppText(updated, settings)) });
@@ -1321,40 +1445,47 @@ app.post('/api/admin/orders', requireAdmin, async (req, res) => {
     const clientRequestId = String(b.client_request_id || '').trim().slice(0, 80) || null;
     if (clientRequestId) {
       const existing = await pool.query('SELECT * FROM orders WHERE client_request_id = $1 ORDER BY id LIMIT 1', [clientRequestId]);
-      if (existing.rows.length) return res.json({ ok: true, duplicate: true, order_id: existing.rows[0].id, total_cents: existing.rows[0].total_cents });
+      if (existing.rows.length) { await logException('duplicate_blocked', { orderId: existing.rows[0].id, phone: existing.rows[0].customer_phone, details: 'Pedido manual duplicado bloqueado.' }); return res.json({ ok: true, duplicate: true, order_id: existing.rows[0].id, total_cents: existing.rows[0].total_cents }); }
     }
     const name = (customer && customer.name) || b.customer_name;
     const phone = (customer && customer.phone) || digits(b.customer_phone || '');
     if (!name || !phone) return res.status(400).json({ error: 'Informe o cliente.' });
     const address = b.address_text || (customer ? [customer.street, customer.number, customer.neighbourhood, customer.city].filter(Boolean).join(', ') : '');
     const hasManualFee = b.manual_fee_cents !== undefined && b.manual_fee_cents !== null && b.manual_fee_cents !== '';
-    let built = await buildOrder({ ...b, address_text: address, lat: b.lat ?? (customer && customer.lat), lng: b.lng ?? (customer && customer.lng) }, customer, { allowOutOfArea: hasManualFee });
+    let built = await buildOrder({ ...b, address_text: address, lat: b.lat ?? (customer && customer.lat), lng: b.lng ?? (customer && customer.lng) }, customer, { allowOutOfArea: hasManualFee, manual: true });
     if (built.fee === null && hasManualFee) {
       built = { ...built, fee: Number(b.manual_fee_cents), total: built.subtotal - (built.pointsDiscount || 0) + Number(b.manual_fee_cents) };
       if (b.payment_method === 'cash' && built.cashAmount < built.total) return res.status(400).json({ error: 'O valor em dinheiro é menor que o total.' });
       if (b.payment_method === 'cash') built = { ...built, change: built.cashAmount - built.total };
     }
-    const { rows } = await pool.query(
-      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at, delivery_route_km, delivery_route_provider)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`,
-      [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount || 0, built.pointsRedeemed || 0, clientRequestId,
-       b.payment_method === 'pix' ? 'manual' : null, b.payment_method === 'pix' ? 'pending' : null,
-       null, built.routeKm, built.routeProvider]
-    );
+    await reserveStock(built.lineItems);
+    let rows;
+    try {
+      ({ rows } = await pool.query(
+        `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at, delivery_route_km, delivery_route_provider, estimated_minutes_min, estimated_minutes_max)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING id`,
+        [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount || 0, built.pointsRedeemed || 0, clientRequestId,
+         b.payment_method === 'pix' ? 'manual' : null, b.payment_method === 'pix' ? 'pending' : null,
+         null, built.routeKm, built.routeProvider, built.estimated.min, built.estimated.max]
+      ));
+    } catch (e) { await releaseReservedStock(built.lineItems); throw e; }
     if (customer && built.pointsRedeemed > 0) {
       await pool.query(`INSERT INTO points_ledger(customer_id, order_id, points, type, note)
         VALUES($1,$2,$3,'redeem',$4) ON CONFLICT DO NOTHING`,
         [customer.id, rows[0].id, -built.pointsRedeemed, `Pontos usados no pedido #${rows[0].id}`]);
     }
     await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [rows[0].id, 'new']);
-    res.json({ ok: true, order_id: rows[0].id, total_cents: built.total });
+    res.json({ ok: true, order_id: rows[0].id, total_cents: built.total, estimated: built.estimated });
   } catch (e) {
+    if (e.code === 'unavailable') await logException('item_unavailable', { phone: digits((req.body || {}).customer_phone || ''), details: 'Pedido manual: ' + e.message });
     res.status(e.status || 500).json({ error: e.message || 'Não foi possível registrar o pedido.' });
   }
 });
 
 app.post('/api/admin/products', requireAdmin, async (req, res) => {
-  const { id, name, description, price_cents, category, price_from, active, image_key, turbine } = req.body || {};
+  const { id, name, description, price_cents, category, price_from, active, image_key, turbine, stock_quantity, sold_out_today } = req.body || {};
+  const stockQty = stock_quantity === '' || stock_quantity === null || stock_quantity === undefined ? null : Math.max(0, Math.round(Number(stock_quantity) || 0));
+  const soldOutDate = sold_out_today ? todaySaoPaulo() : null;
   if (!name || price_cents === undefined || !category) return res.status(400).json({ error: 'Informe nome, preço e categoria.' });
   const img = (image_key || '').trim() || null;
   // Foto pode ser URL (https://…) ou data URL (data:image/…) vinda do upload
@@ -1363,11 +1494,11 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
   if (img && !/^https?:\/\//i.test(img) && !/^data:image\/(jpeg|png|webp);base64,/i.test(img)) return res.status(400).json({ error: 'Foto inválida — use o upload do aparelho ou uma URL de imagem (https://…).' });
   if (img && img.length > 400000) return res.status(400).json({ error: 'Foto muito grande — escolha uma foto menor (o navegador reduz para até 800 px).' });
   if (id) {
-    const { rows } = await pool.query('UPDATE products SET name=$2, description=$3, price_cents=$4, category=$5, price_from=$6, active=$7, image_key=$8, turbine=$9 WHERE id=$1 RETURNING *', [id, name, description || '', price_cents, category, !!price_from, active !== false, img, !!turbine]);
+    const { rows } = await pool.query('UPDATE products SET name=$2, description=$3, price_cents=$4, category=$5, price_from=$6, active=$7, image_key=$8, turbine=$9, stock_quantity=$10, sold_out_date=$11 WHERE id=$1 RETURNING *', [id, name, description || '', price_cents, category, !!price_from, active !== false, img, !!turbine, stockQty, soldOutDate]);
     if (!rows.length) return res.status(404).json({ error: 'Produto não encontrado.' });
     return res.json({ product: rows[0] });
   }
-  const { rows } = await pool.query('INSERT INTO products(name, description, price_cents, category, price_from, active, image_key, turbine) VALUES($1,$2,$3,$4,$5,TRUE,$6,$7) RETURNING *', [name, description || '', price_cents, category, !!price_from, img, !!turbine]);
+  const { rows } = await pool.query('INSERT INTO products(name, description, price_cents, category, price_from, active, image_key, turbine, stock_quantity, sold_out_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *', [name, description || '', price_cents, category, !!price_from, active !== false, img, !!turbine, stockQty, soldOutDate]);
   res.json({ product: rows[0] });
 });
 
@@ -1475,7 +1606,10 @@ app.post('/api/admin/zones', requireAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/settings', requireAdmin, async (req, res) => {
-  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days', 'points_max_discount_percent', 'receipt_width_mm'];
+  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days', 'points_max_discount_percent', 'receipt_width_mm', 'prep_minutes', 'min_order_cents', 'min_order_far_cents', 'min_order_far_km', 'shop_point_confirmed', 'domain_configured', 'hosting_paid', 'photos_real_confirmed'];
+  if (req.body.prep_minutes !== undefined) req.body.prep_minutes = String(Math.min(180, Math.max(5, Math.round(Number(req.body.prep_minutes) || 25))));
+  for (const k of ['min_order_cents', 'min_order_far_cents']) if (req.body[k] !== undefined) req.body[k] = String(Math.max(0, Math.round(Number(req.body[k]) || 0)));
+  if (req.body.min_order_far_km !== undefined) req.body.min_order_far_km = String(Math.max(0, Number(req.body.min_order_far_km) || 0));
   if (req.body.receipt_width_mm !== undefined) req.body.receipt_width_mm = String(receiptWidthMm(req.body.receipt_width_mm));
   for (const k of allowed) {
     if (req.body[k] !== undefined) {
@@ -1483,6 +1617,55 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
     }
   }
   res.json({ ok: true, settings: await getSettings() });
+});
+
+// ---------- exportação CSV (backup do dono, só admin) ----------
+function sendCsv(res, filename, rows) {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(toCsv(rows));
+}
+const moneyCsv = (cents) => cents === null || cents === undefined ? '' : (Number(cents) / 100).toFixed(2).replace('.', ',');
+app.get('/api/admin/export/orders.csv', requireAdmin, async (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : null;
+  const { rows } = await pool.query('SELECT * FROM orders ORDER BY id DESC LIMIT 5000');
+  const filtered = rows.filter((o) => {
+    if (!month) return true;
+    const d = new Date(o.created_at);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` === month;
+  });
+  sendCsv(res, `pancho-pedidos${month ? '-' + month : ''}.csv`, [
+    ['pedido', 'data', 'cliente', 'telefone', 'endereco', 'itens', 'subtotal', 'taxa_entrega', 'desconto_pontos', 'total', 'pagamento', 'pix_confirmado', 'status', 'observacoes'],
+    ...filtered.map((o) => [o.id, new Date(o.created_at).toLocaleString('pt-BR'), o.customer_name, o.customer_phone, o.address_text,
+      JSON.parse(o.items_json || '[]').map((i) => `${i.qty}x ${i.name}`).join(' | '),
+      moneyCsv(o.subtotal_cents), moneyCsv(o.delivery_fee_cents), moneyCsv(o.points_discount_cents), moneyCsv(o.total_cents),
+      o.payment_method, o.pix_confirmed ? 'sim' : 'nao', o.status, o.notes || '']),
+  ]);
+});
+app.get('/api/admin/export/customers.csv', requireAdmin, async (req, res) => {
+  const { rows } = await pool.query(`SELECT c.*, GREATEST(0, COALESCE((SELECT SUM(pl.points) FROM points_ledger pl WHERE pl.customer_id = c.id AND (pl.expires_at IS NULL OR pl.expires_at > NOW() OR pl.points < 0)), 0))::int AS points_balance FROM customers c ORDER BY c.name`);
+  sendCsv(res, 'pancho-clientes.csv', [
+    ['id', 'nome', 'telefone', 'email', 'rua', 'numero', 'bairro', 'cidade', 'pontos', 'observacoes', 'promocao', 'cadastro'],
+    ...rows.map((c) => [c.id, c.name, c.phone || '', c.email || '', c.street || '', c.number || '', c.neighbourhood || '', c.city || '', c.points_balance || 0, c.notes || '', c.promotion_note || '', c.created_at ? new Date(c.created_at).toLocaleString('pt-BR') : '']),
+  ]);
+});
+app.get('/api/admin/export/finance.csv', requireAdmin, async (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : null;
+  const { rows } = await pool.query("SELECT * FROM orders WHERE status <> 'cancelled' ORDER BY created_at ASC LIMIT 5000");
+  const byMonth = {};
+  for (const o of rows) {
+    const d = new Date(o.created_at);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    if (month && key !== month) continue;
+    byMonth[key] = byMonth[key] || { orders: 0, revenue: 0, fees: 0, discounts: 0, pix: 0, cash: 0, card: 0 };
+    const m = byMonth[key];
+    m.orders++; m.revenue += o.total_cents; m.fees += o.delivery_fee_cents || 0; m.discounts += o.points_discount_cents || 0;
+    if (['pix', 'cash', 'card'].includes(o.payment_method)) m[o.payment_method] += o.total_cents;
+  }
+  sendCsv(res, `pancho-financeiro${month ? '-' + month : ''}.csv`, [
+    ['mes', 'pedidos', 'faturamento', 'ticket_medio', 'taxas_entrega', 'desconto_pontos', 'pix', 'dinheiro', 'cartao_maquininha'],
+    ...Object.entries(byMonth).sort().map(([key, m]) => [key, m.orders, moneyCsv(m.revenue), moneyCsv(m.orders ? Math.round(m.revenue / m.orders) : 0), moneyCsv(m.fees), moneyCsv(m.discounts), moneyCsv(m.pix), moneyCsv(m.cash), moneyCsv(m.card)]),
+  ]);
 });
 
 // ---------- pages ----------
