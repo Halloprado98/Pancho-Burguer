@@ -214,6 +214,22 @@
     </div>
     <p id="authHello"></p>
     <p id="authData" class="note"></p>
+    <p><button id="editProfileBtn" type="button" class="ghost small">Editar meu perfil</button></p>
+    <div id="editProfileBox" class="auth-card hidden">
+      <h3>Editar meu perfil</h3>
+      <p class="note">Mudou de endereço ou de WhatsApp? Atualize aqui — vale para os próximos pedidos. Os pedidos antigos não mudam.</p>
+      <label>Nome</label><input id="epName" autocomplete="name">
+      <label>E-mail</label><input id="epEmail" type="email" autocomplete="email">
+      <p id="epEmailNote" class="note"></p>
+      <label>Celular (WhatsApp)</label><input id="epPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
+      <label>Rua</label><input id="epStreet" autocomplete="street-address">
+      <label>Número</label><input id="epNumber">
+      <label>Bairro</label><input id="epNeighbourhood">
+      <label>Cidade</label><input id="epCity" value="Guaramirim">
+      <p style="margin-top:12px"><button id="epSave" type="button" style="width:100%">Salvar meu perfil</button></p>
+      <p><button id="epCancel" type="button" class="ghost small">Cancelar</button></p>
+      <p id="epMsg" class="note"></p>
+    </div>
     <h3>Programa de pontos</h3>
     <div id="myPoints"><p class="note">Carregando pontos…</p></div>
     <h3>Meus pedidos</h3>
