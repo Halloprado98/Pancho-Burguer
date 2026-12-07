@@ -9,6 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { pool, init } = require('./db/db');
 const { validNewPassword, pointsCashbackPercent, pointsRedemption, loginLockMinutes, verifyMercadoPagoSignature, pixPaymentMatchesOrder, receiptWidthMm } = require('./lib/pancho-rules');
+const { DEFAULT_MAX_DELIVERY_KM, matchDeliveryZone, routeDistanceKm } = require('./lib/delivery-route');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -57,16 +58,9 @@ app.use(express.static(path.join(__dirname, 'public')));
 const BRL = (cents) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const digits = (s) => String(s || '').replace(/\D/g, '');
 
-function haversineKm(lat1, lng1, lat2, lng2) {
-  const R = 6371, toRad = (d) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-
 async function getSettings() {
   const { rows } = await pool.query('SELECT key, value FROM settings');
-  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10', receipt_width_mm: '80' };
+  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10', receipt_width_mm: '80', max_delivery_km: String(DEFAULT_MAX_DELIVERY_KM) };
   for (const r of rows) s[r.key] = r.value;
   return s;
 }
@@ -312,11 +306,21 @@ async function getZones() {
   return rows.map((z) => ({ id: z.id, min_km: Number(z.min_km), max_km: z.max_km === null ? null : Number(z.max_km), fee_cents: z.fee_cents }));
 }
 
-function matchZone(zones, km) {
-  for (const z of zones) {
-    if (km >= z.min_km && (z.max_km === null || km < z.max_km)) return z;
-  }
-  return zones.length ? zones[zones.length - 1] : null;
+// Taxa pela distância de ROTA de rua (Google Maps se houver chave no
+// Render, senão OSRM/OpenStreetMap), nunca pela linha reta. Acima do teto
+// (padrão 20 km de rota) a entrega é recusada e oferece-se retirada.
+// O cliente vê só o valor da taxa — faixa e distância ficam no painel.
+const OUT_OF_AREA_MESSAGE = 'Não entregamos nesse endereço. Você pode retirar o pedido no balcão da Pancho.';
+async function deliveryQuote(settings, zones, lat, lng) {
+  const route = await routeDistanceKm(
+    { lat: Number(settings.shop_lat), lng: Number(settings.shop_lng) },
+    { lat: Number(lat), lng: Number(lng) }
+  );
+  if (!route) return { fee_cents: null, route_km: null, route_provider: null, out_of_area: false, route_failed: true };
+  const maxKm = Number(settings.max_delivery_km) || DEFAULT_MAX_DELIVERY_KM;
+  const zone = matchDeliveryZone(zones, route.km, maxKm);
+  if (!zone) return { fee_cents: null, route_km: route.km, route_provider: route.provider, out_of_area: true, route_failed: false };
+  return { fee_cents: zone.fee_cents, route_km: route.km, route_provider: route.provider, out_of_area: false, route_failed: false };
 }
 
 function validateZones(zones) {
@@ -527,9 +531,17 @@ app.post('/api/estimate-delivery', async (req, res) => {
         ? 'Não encontrei esse endereço no mapa — confira rua, número e cidade e tente de novo.'
         : 'Taxa de entrega a combinar no WhatsApp.' });
   }
-  const km = haversineKm(Number(settings.shop_lat), Number(settings.shop_lng), la, lo);
-  const zone = matchZone(zones, km);
-  res.json({ fee_cents: zone ? zone.fee_cents : null, lat: la, lng: lo });
+  const quote = await deliveryQuote(settings, zones, la, lo);
+  // Cliente vê só o valor da taxa: sem faixa, sem distância, sem provedor.
+  res.json({
+    fee_cents: quote.fee_cents,
+    lat: la, lng: lo,
+    out_of_area: quote.out_of_area,
+    route_failed: quote.route_failed,
+    message: quote.out_of_area ? OUT_OF_AREA_MESSAGE
+      : quote.route_failed ? 'Não consegui calcular a rota até esse endereço agora — confira o endereço ou use sua localização.'
+      : undefined,
+  });
 });
 
 app.get('/api/geocode', async (req, res) => {
@@ -889,7 +901,7 @@ app.get('/api/my-orders', async (req, res) => {
 });
 
 // ---------- orders ----------
-async function buildOrder(reqBody, customer) {
+async function buildOrder(reqBody, customer, options = {}) {
   const { items, payment_method, cash_amount_cents, notes, address_text, lat, lng, delivery_type, use_points } = reqBody;
   if (!Array.isArray(items) || items.length === 0) throw Object.assign(new Error('Sacola vazia.'), { status: 400 });
   if (!['pix', 'cash', 'card'].includes(payment_method)) throw Object.assign(new Error('Forma de pagamento inválida.'), { status: 400 });
@@ -910,6 +922,7 @@ async function buildOrder(reqBody, customer) {
   const settings = await getSettings();
   const zones = await getZones();
   let fee = null, la = lat ?? null, lo = lng ?? null;
+  let routeKm = null, routeProvider = null;
   if (delivery_type === 'pickup') {
     fee = 0;
   } else {
@@ -917,10 +930,17 @@ async function buildOrder(reqBody, customer) {
       const g = await geocodeAddress(address_text);
       if (g) { la = g.lat; lo = g.lng; }
     }
-    if (la !== null && lo !== null) {
-      const km = haversineKm(Number(settings.shop_lat), Number(settings.shop_lng), Number(la), Number(lo));
-      const zone = matchZone(zones, km);
-      fee = zone ? zone.fee_cents : null;
+    if (la !== null && lo !== null && Number.isFinite(Number(la)) && Number.isFinite(Number(lo))) {
+      const quote = await deliveryQuote(settings, zones, la, lo);
+      routeKm = quote.route_km; routeProvider = quote.route_provider;
+      if (quote.out_of_area && !options.allowOutOfArea) {
+        throw Object.assign(new Error(OUT_OF_AREA_MESSAGE), { status: 400, code: 'out_of_area' });
+      }
+      fee = quote.fee_cents;
+      // Rota falhou -> fee null ("a combinar"), nunca taxa inventada pela reta.
+      // Pedido manual do dono pode informar taxa manual depois (allowOutOfArea
+      // só é usado ali, com taxa manual explícita do dono).
+      if (quote.out_of_area && options.allowOutOfArea) fee = null;
     }
     // no location at all -> fee stays null: "a combinar no WhatsApp", never invented
   }
@@ -942,7 +962,7 @@ async function buildOrder(reqBody, customer) {
     if (!cashAmount || cashAmount < total) throw Object.assign(new Error(`O valor em dinheiro (${BRL(cashAmount || 0)}) é menor que o total (${BRL(total)}).`), { status: 400 });
     change = cashAmount - total;
   }
-  return { lineItems, subtotal, fee, total, change, cashAmount, la, lo, customer, settings, pointsDiscount, pointsRedeemed };
+  return { lineItems, subtotal, fee, total, change, cashAmount, la, lo, customer, settings, pointsDiscount, pointsRedeemed, routeKm, routeProvider };
 }
 
 app.post('/api/orders', async (req, res) => {
@@ -989,11 +1009,11 @@ app.post('/api/orders', async (req, res) => {
     let rows;
     try {
       ({ rows } = await pool.query(
-        `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
+        `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at, delivery_route_km, delivery_route_provider)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
         [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount, built.pointsRedeemed, clientRequestId,
          b.payment_method === 'pix' ? (mercadoPagoConfigured() ? 'mercadopago' : 'manual') : null,
-         b.payment_method === 'pix' ? 'pending' : null, pixExpiresAt]
+         b.payment_method === 'pix' ? 'pending' : null, pixExpiresAt, built.routeKm, built.routeProvider]
       ));
     } catch (e) {
       if (e.code === '23505' && clientRequestId) {
@@ -1237,6 +1257,7 @@ app.get('/api/admin/data', requireAdmin, async (req, res) => {
       google_configured: googleConfigured(),
       email_configured: emailConfigured(),
       pix_expires_minutes: pixExpirationMinutes(),
+      google_maps_configured: !!process.env.GOOGLE_MAPS_API_KEY,
     },
   });
 });
@@ -1300,18 +1321,19 @@ app.post('/api/admin/orders', requireAdmin, async (req, res) => {
     const phone = (customer && customer.phone) || digits(b.customer_phone || '');
     if (!name || !phone) return res.status(400).json({ error: 'Informe o cliente.' });
     const address = b.address_text || (customer ? [customer.street, customer.number, customer.neighbourhood, customer.city].filter(Boolean).join(', ') : '');
-    let built = await buildOrder({ ...b, address_text: address, lat: b.lat ?? (customer && customer.lat), lng: b.lng ?? (customer && customer.lng) }, customer);
-    if (built.fee === null && b.manual_fee_cents !== undefined && b.manual_fee_cents !== null) {
+    const hasManualFee = b.manual_fee_cents !== undefined && b.manual_fee_cents !== null && b.manual_fee_cents !== '';
+    let built = await buildOrder({ ...b, address_text: address, lat: b.lat ?? (customer && customer.lat), lng: b.lng ?? (customer && customer.lng) }, customer, { allowOutOfArea: hasManualFee });
+    if (built.fee === null && hasManualFee) {
       built = { ...built, fee: Number(b.manual_fee_cents), total: built.subtotal - (built.pointsDiscount || 0) + Number(b.manual_fee_cents) };
       if (b.payment_method === 'cash' && built.cashAmount < built.total) return res.status(400).json({ error: 'O valor em dinheiro é menor que o total.' });
       if (b.payment_method === 'cash') built = { ...built, change: built.cashAmount - built.total };
     }
     const { rows } = await pool.query(
-      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+      `INSERT INTO orders(customer_id, customer_name, customer_phone, address_text, lat, lng, items_json, subtotal_cents, delivery_fee_cents, total_cents, payment_method, cash_amount_cents, change_cents, notes, points_discount_cents, points_redeemed, client_request_id, pix_provider, pix_status, pix_expires_at, delivery_route_km, delivery_route_provider)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`,
       [customer ? customer.id : null, name, phone, address, built.la, built.lo, JSON.stringify(built.lineItems), built.subtotal, built.fee, built.total, b.payment_method, built.cashAmount, built.change, b.notes || '', built.pointsDiscount || 0, built.pointsRedeemed || 0, clientRequestId,
        b.payment_method === 'pix' ? 'manual' : null, b.payment_method === 'pix' ? 'pending' : null,
-       null]
+       null, built.routeKm, built.routeProvider]
     );
     if (customer && built.pointsRedeemed > 0) {
       await pool.query(`INSERT INTO points_ledger(customer_id, order_id, points, type, note)
@@ -1447,8 +1469,13 @@ app.post('/api/admin/zones', requireAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/settings', requireAdmin, async (req, res) => {
-  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days', 'points_max_discount_percent', 'receipt_width_mm'];
+  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days', 'points_max_discount_percent', 'receipt_width_mm', 'max_delivery_km'];
   if (req.body.receipt_width_mm !== undefined) req.body.receipt_width_mm = String(receiptWidthMm(req.body.receipt_width_mm));
+  if (req.body.max_delivery_km !== undefined) {
+    const km = Number(req.body.max_delivery_km);
+    if (!Number.isFinite(km) || km <= 0 || km > 100) return res.status(400).json({ error: 'Informe o limite de entrega em km de rota (ex.: 20).' });
+    req.body.max_delivery_km = String(km);
+  }
   for (const k of allowed) {
     if (req.body[k] !== undefined) {
       await pool.query('INSERT INTO settings(key, value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value', [k, String(req.body[k])]);
@@ -1479,6 +1506,34 @@ init().then(async () => {
       }
     }
     await pool.query("INSERT INTO settings(key, value) VALUES('points_rule_v2','true') ON CONFLICT(key) DO NOTHING");
+  }
+  // Faixas até 20 km de rota: migração segura, uma única vez.
+  // - Se as faixas forem exatamente a seed antiga (0-5/5-10/10-20/20+ aberta),
+  //   troca pelo padrão novo 0-5 R$5 / 5-15 R$12 / 15-20 R$17.
+  // - Se o dono já editou (ex.: 0-5/5-15/15-20/20+ aberta), só fecha/remove a
+  //   faixa aberta acima do teto, sem mexer nos valores que ele escolheu.
+  // Depois disso o dono pode editar faixas/valores no painel normalmente;
+  // o teto de rota (max_delivery_km, padrão 20) continua valendo no cálculo.
+  const zonesFlag = await pool.query("SELECT value FROM settings WHERE key = 'delivery_zones_route_v1'");
+  if (!zonesFlag.rows.length) {
+    const zones = await getZones();
+    const isOldSeed = zones.length === 4 &&
+      zones[0].min_km === 0 && zones[0].max_km === 5 && zones[0].fee_cents === 500 &&
+      zones[1].min_km === 5 && zones[1].max_km === 10 && zones[1].fee_cents === 1200 &&
+      zones[2].min_km === 10 && zones[2].max_km === 20 && zones[2].fee_cents === 1500 &&
+      zones[3].min_km === 20 && zones[3].max_km === null;
+    if (isOldSeed) {
+      await pool.query('DELETE FROM delivery_zones');
+      for (const z of [{ min_km: 0, max_km: 5, fee_cents: 500 }, { min_km: 5, max_km: 15, fee_cents: 1200 }, { min_km: 15, max_km: 20, fee_cents: 1700 }]) {
+        await pool.query('INSERT INTO delivery_zones(min_km, max_km, fee_cents) VALUES($1,$2,$3)', [z.min_km, z.max_km, z.fee_cents]);
+      }
+    } else {
+      // Remove só faixa que começa no teto ou acima e é aberta; fecha em 20
+      // uma faixa aberta que cruza o teto, preservando a taxa do dono.
+      await pool.query('DELETE FROM delivery_zones WHERE min_km >= 20 AND max_km IS NULL');
+      await pool.query('UPDATE delivery_zones SET max_km = 20 WHERE max_km IS NULL AND min_km < 20');
+    }
+    await pool.query("INSERT INTO settings(key, value) VALUES('delivery_zones_route_v1','true') ON CONFLICT(key) DO NOTHING");
   }
   await expireUnpaidPixOrders().catch(() => {});
   setInterval(() => expireUnpaidPixOrders().catch(() => {}), 60000).unref();
