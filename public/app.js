@@ -1,6 +1,6 @@
 // Pancho — storefront
 const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-let store = null, cart = {}, cat = 'Todos', coords = null, fee = null, customer = null, resetToken = null;
+let store = null, cart = {}, cat = 'Todos', coords = null, fee = null, customer = null, resetToken = null, deliveryEstimate = null, deliveryFarMinApplies = false;
 let checkoutRequestId = null, pixPollTimer = null;
 const newCheckoutRequestId = () => (crypto.randomUUID ? crypto.randomUUID() : `pancho-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
@@ -76,14 +76,17 @@ async function load() {
 }
 
 function cardHtml(p) {
+  const soldOut = p.available === false;
+  const lowStock = !soldOut && p.stock_quantity !== null && p.stock_quantity !== undefined && Number(p.stock_quantity) <= 5;
   return `
-    <article class="card">
+    <article class="card${soldOut ? ' sold-out' : ''}">
       <img class="card-img" src="${imgFor(p)}" alt="${p.name}" loading="lazy" onerror="this.style.display='none'">
       <div class="card-body">
         <h3>${p.name}</h3>
         <p class="desc">${p.description}</p>
+        ${soldOut ? '<p class="note"><b>Esgotado hoje</b></p>' : lowStock ? `<p class="note">Restam ${p.stock_quantity}</p>` : ''}
         <div class="row"><span class="price">${p.price_from ? 'a partir de ' : ''}${BRL(p.price_cents)}</span>
-        <button type="button" onclick="addToCart(${p.id})">Adicionar</button></div>
+        <button type="button" ${soldOut ? 'disabled' : ''} onclick="addToCart(${p.id})">${soldOut ? 'Indisponível' : 'Adicionar'}</button></div>
       </div>
     </article>`;
 }
@@ -105,11 +108,20 @@ function render() {
   $('menu').innerHTML = html || '<p class="note">Nada encontrado nessa busca.</p>';
 }
 
-window.addToCart = (id) => { cart[id] = (cart[id] || 0) + 1; renderCart(); };
-window.chgQty = (id, d) => { cart[id] = (cart[id] || 0) + d; if (cart[id] <= 0) delete cart[id]; renderCart(); };
+window.addToCart = (id) => {
+  const p = store.products.find((x) => x.id === Number(id));
+  if (!p || p.available === false) { alert('Esse item está esgotado hoje.'); return; }
+  if (p.stock_quantity !== null && p.stock_quantity !== undefined && (cart[id] || 0) + 1 > Number(p.stock_quantity)) { alert(`Só restam ${p.stock_quantity} desse item.`); return; }
+  cart[id] = (cart[id] || 0) + 1; renderCart();
+};
+window.chgQty = (id, d) => {
+  const p = store.products.find((x) => x.id === Number(id));
+  if (d > 0 && p && p.stock_quantity !== null && p.stock_quantity !== undefined && (cart[id] || 0) + d > Number(p.stock_quantity)) { alert(`Só restam ${p.stock_quantity} desse item.`); return; }
+  cart[id] = (cart[id] || 0) + d; if (cart[id] <= 0) delete cart[id]; renderCart();
+};
 window.rmCart = (id) => { delete cart[id]; renderCart(); };
 function cartSubtotal() {
-  return Object.entries(cart).reduce((a, [id, q]) => a + store.products.find((x) => x.id === Number(id)).price_cents * q, 0);
+  return Object.entries(cart).reduce((a, [id, q]) => { const p = store.products.find((x) => x.id === Number(id)); return a + (p ? p.price_cents * q : 0); }, 0);
 }
 function pointsDiscount(subtotal) {
   const cfg = store && store.points;
@@ -127,8 +139,8 @@ function cartTotalCents() {
 function renderTurbine() {
   const box = $('turbineBox'); if (!box || !store) return;
   const cats = ['Bebidas', 'Cervejas', 'Drinks', 'Porções'];
-  let list = store.products.filter((p) => p.turbine && !cart[p.id]);
-  if (!list.length) list = store.products.filter((p) => cats.includes(p.category) && !cart[p.id]);
+  let list = store.products.filter((p) => p.turbine && p.available !== false && !cart[p.id]);
+  if (!list.length) list = store.products.filter((p) => cats.includes(p.category) && p.available !== false && !cart[p.id]);
   list = list.slice(0, 8);
   box.classList.toggle('hidden', !list.length || !Object.keys(cart).length);
   $('turbineList').innerHTML = list.map((p) => `
@@ -152,6 +164,7 @@ function renderCart() {
   const subtotal = cartSubtotal();
   $('cartItems').innerHTML = Object.entries(cart).map(([id, qty]) => {
     const p = store.products.find((x) => x.id === Number(id));
+    if (!p) return '';
     return `<div class="cart-line">
       <img class="cart-thumb" src="${imgFor(p)}" alt="" loading="lazy" onerror="this.style.display='none'">
       <div class="cart-info"><b>${p.name}</b><span class="note">${BRL(p.price_cents)} cada</span></div>
@@ -172,6 +185,13 @@ function renderCart() {
   $('cartFee').textContent = dtype === 'pickup' ? 'Retirada — sem taxa' : fee === null ? 'a combinar no WhatsApp' : BRL(fee);
   $('cartTotal').textContent = BRL(subtotal - pd.discount + (fee || 0));
   $('cartTotalFoot').textContent = BRL(subtotal - pd.discount + (fee || 0));
+  const est = dtype === 'pickup' ? (store.estimated_pickup || deliveryEstimate) : deliveryEstimate;
+  if ($('cartEstimate')) $('cartEstimate').textContent = est ? `aprox. ${est.label}` : 'calculando pelo endereço';
+  const op = store.operation || {};
+  const requiredMin = Math.max(Number(op.min_order_cents || 0), deliveryFarMinApplies ? Number(op.min_order_far_cents || 0) : 0);
+  if ($('minOrderInfo')) $('minOrderInfo').textContent = requiredMin > 0 && subtotal > 0 && subtotal < requiredMin
+    ? `Pedido mínimo de ${BRL(requiredMin)} para esse endereço. Faltam ${BRL(requiredMin - subtotal)} em itens.`
+    : requiredMin > 0 ? `Pedido mínimo para esse endereço: ${BRL(requiredMin)}.` : '';
   renderTurbine();
   renderPointsBox();
   updateChange();
@@ -194,6 +214,7 @@ function stopPixPolling() { if (pixPollTimer) { clearInterval(pixPollTimer); pix
 function showOrderConfirmation(r, pay) {
   stopPixPolling();
   const details = [`Total ${BRL(r.total_cents)}`];
+  if (r.estimated) details.push(`tempo estimado aprox. ${r.estimated.label}`);
   if (r.change_cents) details.push(`troco de ${BRL(r.change_cents)}`);
   const pix = r.pix || null;
   const isAutoPix = pay === 'pix' && pix && pix.provider === 'mercadopago' && (pix.qr_code || pix.qr_code_base64);
@@ -268,7 +289,7 @@ function renderPointsBox() {
 
 document.querySelectorAll('input[name="dtype"]').forEach((r) => (r.onchange = () => {
   $('deliveryBox').style.display = r.value === 'delivery' ? '' : 'none';
-  if (r.value === 'pickup') { fee = 0; $('feeInfo').textContent = 'Retirada no balcão — sem taxa.'; }
+  if (r.value === 'pickup') { fee = 0; deliveryEstimate = store ? store.estimated_pickup : null; deliveryFarMinApplies = false; $('feeInfo').textContent = 'Retirada no balcão — sem taxa.'; }
   renderCart();
 }));
 document.querySelectorAll('input[name="pay"]').forEach((r) => (r.onchange = () => {
@@ -292,6 +313,8 @@ $('geoBtn').onclick = () => {
   }, () => { $('feeInfo').textContent = 'Não consegui sua localização — digite o endereço.'; });
 };
 async function applyFee(est) {
+  deliveryEstimate = est.estimated || deliveryEstimate;
+  deliveryFarMinApplies = !!est.min_order_far_applies;
   if (est.fee_cents === null) {
     fee = null;
     // Cliente vê só a mensagem simples: sem faixa e sem distância.
