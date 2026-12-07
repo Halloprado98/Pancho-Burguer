@@ -294,9 +294,12 @@ $('geoBtn').onclick = () => {
 async function applyFee(est) {
   if (est.fee_cents === null) {
     fee = null;
-    $('feeInfo').textContent = est.geocode_failed
-      ? 'Não encontrei esse endereço no mapa — confira rua, número e cidade e tente de novo.'
-      : 'Taxa de entrega a combinar no WhatsApp.';
+    // Cliente vê só a mensagem simples: sem faixa e sem distância.
+    $('feeInfo').textContent = est.out_of_area
+      ? (est.message || 'Não entregamos nesse endereço. Você pode retirar o pedido no balcão da Pancho.')
+      : est.geocode_failed
+        ? 'Não encontrei esse endereço no mapa — confira rua, número e cidade e tente de novo.'
+        : (est.message || 'Taxa de entrega a combinar no WhatsApp.');
   } else {
     fee = est.fee_cents;
     $('feeInfo').textContent = `Taxa de entrega: ${BRL(fee)}.`;
