@@ -1,6 +1,8 @@
 // Pancho — storefront
 const BRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 let store = null, cart = {}, cat = 'Todos', coords = null, fee = null, customer = null, resetToken = null;
+let checkoutRequestId = null, pixPollTimer = null;
+const newCheckoutRequestId = () => (crypto.randomUUID ? crypto.randomUUID() : `pancho-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
 // Ordem fixa das categorias no "Todos": hambúrgueres primeiro, drinks por último.
 const CAT_ORDER = ['Hambúrgueres', 'Combos', 'Dogs', 'Porções', 'Pastéis & Açaí', 'Bebidas', 'Cervejas', 'Drinks'];
@@ -46,7 +48,10 @@ async function load() {
   store = await api('/api/storefront');
   $('shopInfo').textContent = `${store.address} — ${store.hours} — WhatsApp (47) 98849-3651`;
   $('footInfo').textContent = `${store.address} — ${store.hours}`;
-  $('pixInfo').textContent = store.pix_key ? `(chave Pix: ${store.pix_key} — ${store.pix_name})` : '(a chave Pix é combinada no WhatsApp)';
+  $('pixInfo').textContent = store.pix_mp_enabled
+    ? `(QR Code no site, confirmação automática — vale por ${store.pix_expires_minutes || 30} min)`
+    : store.pix_key ? `(chave Pix: ${store.pix_key} — ${store.pix_name})` : '(a chave Pix é combinada no WhatsApp)';
+  updatePixEmailBox();
   $('sideAddress').textContent = store.address;
   $('sideHours').textContent = store.hours;
   $('sideWhats').href = `https://wa.me/${store.whatsapp}`;
@@ -111,7 +116,8 @@ function pointsDiscount(subtotal) {
   if (!cfg || !cfg.enabled || !customer || !$('usePoints') || !$('usePoints').checked) return { discount: 0, points: 0 };
   const balance = customer.points_balance || 0;
   if (balance < Math.max(1, cfg.min_redeem) || cfg.discount_cents_per_point <= 0) return { discount: 0, points: 0 };
-  const discount = Math.min(subtotal, balance * cfg.discount_cents_per_point);
+  const cap = Math.floor(subtotal * Math.min(100, Math.max(0, cfg.max_discount_percent ?? 10)) / 100);
+  const discount = Math.min(subtotal, cap, balance * cfg.discount_cents_per_point);
   return { discount, points: Math.ceil(discount / cfg.discount_cents_per_point) };
 }
 function cartTotalCents() {
@@ -177,16 +183,63 @@ const closeDrawer = () => $('drawer').classList.remove('open');
 const openAccount = () => { $('drawer').classList.remove('open'); $('accountDrawer').classList.add('open'); };
 const closeAccount = () => $('accountDrawer').classList.remove('open');
 $('cartBtn').onclick = openDrawer; $('closeDrawer').onclick = closeDrawer; $('closeAccount').onclick = closeAccount;
+function updatePixEmailBox() {
+  const box = $('pixEmailBox'); if (!box || !store) return;
+  const pay = document.querySelector('input[name="pay"]:checked')?.value;
+  const show = !!store.pix_mp_enabled && pay === 'pix';
+  box.classList.toggle('hidden', !show);
+  if (show && !$('pixEmail').value) $('pixEmail').value = (customer && customer.email) || $('fEmail').value || '';
+}
+function stopPixPolling() { if (pixPollTimer) { clearInterval(pixPollTimer); pixPollTimer = null; } }
 function showOrderConfirmation(r, pay) {
+  stopPixPolling();
   const details = [`Total ${BRL(r.total_cents)}`];
   if (r.change_cents) details.push(`troco de ${BRL(r.change_cents)}`);
-  if (store.pix_key && pay === 'pix') details.push(`Pix: ${store.pix_key} (${store.pix_name})`);
+  const pix = r.pix || null;
+  const isAutoPix = pay === 'pix' && pix && pix.provider === 'mercadopago' && (pix.qr_code || pix.qr_code_base64);
+  if (pay === 'pix' && !isAutoPix && store.pix_key) details.push(`Pix: ${store.pix_key} (${store.pix_name})`);
   $('orderConfirmationTitle').textContent = `Pedido #${r.order_id} registrado!`;
-  $('orderConfirmationText').textContent = `Código do pedido: #${r.order_id}. ${details.join(' — ')}. Confirme pelo WhatsApp para a loja preparar seu pedido.`;
+  $('orderConfirmationText').textContent = isAutoPix
+    ? `Código do pedido: #${r.order_id}. ${details.join(' — ')}. Pague o Pix abaixo; assim que cair, o pedido é liberado automaticamente, sem confirmar no WhatsApp.`
+    : `Código do pedido: #${r.order_id}. ${details.join(' — ')}.${r.pix_warning ? ' ' + r.pix_warning : ''} Confirme pelo WhatsApp para a loja preparar seu pedido.`;
   $('orderWhatsApp').href = r.whatsapp_link || `https://wa.me/${store.whatsapp}?text=${encodeURIComponent(`Olá! Fiz o pedido #${r.order_id} na Pancho Artesanal Burguer. Total: ${BRL(r.total_cents)}.`)}`;
+  $('orderWhatsApp').classList.toggle('hidden', !!isAutoPix);
+  const box = $('pixPaymentBox');
+  box.classList.toggle('hidden', !isAutoPix);
+  if (isAutoPix) {
+    const img = $('pixQrImg');
+    if (pix.qr_code_base64) { img.src = `data:image/png;base64,${pix.qr_code_base64}`; img.classList.remove('hidden'); }
+    else img.classList.add('hidden');
+    $('pixCopyCode').value = pix.qr_code || '';
+    const ticket = $('pixTicketLink');
+    if (pix.ticket_url) { ticket.href = pix.ticket_url; ticket.classList.remove('hidden'); } else ticket.classList.add('hidden');
+    $('pixStatusText').textContent = pix.confirmed
+      ? 'Pix confirmado ✓ Pedido liberado para preparo.'
+      : `Aguardando pagamento… o código vale até ${pix.expires_at ? new Date(pix.expires_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'o prazo informado'}.`;
+    if (!pix.confirmed) {
+      pixPollTimer = setInterval(async () => {
+        try {
+          const st = await api(`/api/orders/${r.order_id}/pix-status`);
+          if (st.pix_confirmed) {
+            stopPixPolling();
+            $('pixStatusText').textContent = 'Pix confirmado ✓ Pedido liberado para preparo.';
+            $('orderConfirmationText').textContent = `Código do pedido: #${r.order_id}. Pix confirmado e pedido liberado automaticamente.`;
+          } else if (st.status === 'cancelled' || st.pix_status === 'expired') {
+            stopPixPolling();
+            $('pixStatusText').textContent = 'O Pix expirou e o pedido foi cancelado. Faça um novo pedido se ainda quiser.';
+          }
+        } catch (e) { /* tenta de novo no próximo ciclo */ }
+      }, 4000);
+    }
+  }
   $('orderConfirmation').classList.remove('hidden');
 }
-$('closeOrderConfirmation').onclick = () => $('orderConfirmation').classList.add('hidden');
+$('pixCopyBtn').onclick = async () => {
+  const code = $('pixCopyCode').value;
+  try { await navigator.clipboard.writeText(code); $('pixStatusText').textContent = 'Código Pix copiado. Aguardando pagamento…'; }
+  catch (e) { $('pixCopyCode').select(); document.execCommand('copy'); }
+};
+$('closeOrderConfirmation').onclick = () => { stopPixPolling(); $('orderConfirmation').classList.add('hidden'); };
 $('guestLoginLink').onclick = openAccount;
 $('guestSwitch').onclick = openAccount;
 const openSide = () => { $('sideDrawer').classList.add('open'); $('sideOverlay').classList.remove('hidden'); $('sideDrawer').setAttribute('aria-hidden', 'false'); $('sideMenuBtn').setAttribute('aria-expanded', 'true'); updateOpenStatus(); };
@@ -220,6 +273,7 @@ document.querySelectorAll('input[name="dtype"]').forEach((r) => (r.onchange = ()
 }));
 document.querySelectorAll('input[name="pay"]').forEach((r) => (r.onchange = () => {
   $('cashBox').classList.toggle('hidden', r.value !== 'cash');
+  updatePixEmailBox();
   updateChange();
 }));
 $('fCash').oninput = updateChange;
@@ -264,7 +318,7 @@ async function refreshMe() {
   customer = c;
   if (c) {
     $('accountBtn').textContent = `Olá, ${c.name.split(' ')[0]}`;
-    $('fName').value = c.name; $('fPhone').value = c.phone;
+    $('fName').value = c.name; $('fPhone').value = c.phone; $('fEmail').value = c.email || ''; if ($('pixEmail') && !$('pixEmail').value) $('pixEmail').value = c.email || ''; updatePixEmailBox();
     $('fStreet').value = c.street || ''; $('fNumber').value = c.number || ''; $('fNeighbourhood').value = c.neighbourhood || ''; $('fCity').value = c.city || 'Guaramirim';
     $('guestLogged').classList.remove('hidden');
     $('guestForm').classList.add('hidden');
@@ -406,7 +460,7 @@ $('epSave').onclick = async () => {
 };
 $('changePassBtn').onclick = async () => {
   const nova = $('newPass').value, conf = $('newPass2').value;
-  if (!nova || nova.length < 4) { $('changePassMsg').textContent = 'Crie uma senha de ao menos 4 dígitos.'; return; }
+  if (!nova || nova.length < 8) { $('changePassMsg').textContent = 'Crie uma senha de ao menos 8 caracteres.'; return; }
   if (nova !== conf) { $('changePassMsg').textContent = 'As senhas não conferem — digite a mesma senha nos dois campos.'; return; }
   try {
     const r = await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ new_password: nova, confirm_password: conf }) });
@@ -472,8 +526,11 @@ $('placeOrder').onclick = async () => {
       lat: coords?.lat, lng: coords?.lng, delivery_type: dtype,
       cash_amount_cents: pay === 'cash' ? Math.round(Number($('fCash').value || 0) * 100) : null,
       use_points: !!($('usePoints') && $('usePoints').checked),
+      customer_email: ($('pixEmail') && $('pixEmail').value) || $('fEmail').value || (customer && customer.email) || '',
+      client_request_id: checkoutRequestId || (checkoutRequestId = newCheckoutRequestId()),
     };
     const r = await api('/api/orders', { method: 'POST', body: JSON.stringify(body) });
+    checkoutRequestId = null;
     cart = {}; fee = null; renderCart();
     $('orderMsg').textContent = '';
     $('feeInfo').textContent = '';
