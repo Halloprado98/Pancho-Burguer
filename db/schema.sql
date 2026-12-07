@@ -114,3 +114,21 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
   used_at TIMESTAMP,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Pix automático (Mercado Pago), anti-duplicado e trava de login (2026-12-07)
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_request_id TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_provider TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_payment_id TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_status TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_qr_code TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_qr_code_base64 TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_ticket_url TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_expires_at TIMESTAMP;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_client_request_id ON orders(client_request_id) WHERE client_request_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_pix_payment_id ON orders(pix_payment_id) WHERE pix_payment_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS login_attempts (
+  key TEXT PRIMARY KEY,
+  failures INTEGER NOT NULL DEFAULT 0,
+  locked_until TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
