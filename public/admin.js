@@ -31,7 +31,7 @@ $('logoutBtn').onclick = async () => { await api('/api/admin/logout', { method: 
 document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => {
   document.querySelectorAll('[data-tab]').forEach((x) => x.classList.remove('active'));
   b.classList.add('active');
-  ['orders', 'finance', 'customers', 'menu', 'zones', 'settings', 'counter'].forEach((t) => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+  ['orders', 'finance', 'customers', 'menu', 'inventory', 'zones', 'settings', 'counter'].forEach((t) => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
 }));
 
 async function load(quiet) {
@@ -43,6 +43,7 @@ async function load(quiet) {
   // automático de 15 s apagava a taxa digitada antes de salvar.
   if (!zonesDirty) renderZones();
   renderSettings(); renderCounterCats();
+  loadInventory().catch(() => {});
 }
 
 const STAGES = [['open', 'Em aberto'], ['new', 'Novos'], ['preparing', 'Em montagem'], ['out', 'Saiu para entrega'], ['delivered', 'Finalizados'], ['cancelled', 'Cancelados']];
@@ -501,4 +502,190 @@ $('cCreate').onclick = async () => {
     $('cMsg').textContent = `Pedido #${r.order_id} registrado — total ${BRL(r.total_cents)}. Formulário limpo para o próximo pedido.`;
     load();
   } catch (e) { $('cMsg').textContent = e.message; }
+};
+
+// ---- estoque de insumos & gestão ----
+let invData = null, invMonth = '', invDirty = false, recipeDraft = [], recipeProductId = null;
+const escInv = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtQty = (v) => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+document.querySelectorAll('#tab-inventory input, #tab-inventory select, #tab-inventory textarea')
+  .forEach((el) => el.addEventListener('input', () => { invDirty = true; }));
+
+async function loadInventory(force) {
+  if (invDirty && !force) return;
+  invData = await api('/api/admin/inventory' + (invMonth ? '?month=' + encodeURIComponent(invMonth) : ''));
+  invMonth = invData.month_key;
+  renderInventory();
+}
+function ingredientOptions(selected) {
+  return (invData ? invData.ingredients : []).filter((i) => i.active)
+    .map((i) => `<option value="${i.id}" ${Number(selected) === i.id ? 'selected' : ''}>${escInv(i.name)} (${escInv(i.unit)})</option>`).join('');
+}
+function renderInventory() {
+  if (!invData) return;
+  $('invEnabled').checked = !!invData.enabled;
+  if (!$('invMonth').value) $('invMonth').value = invData.month_key;
+  const f = invData.finance;
+  $('invFinance').innerHTML = `
+    <div class="stat">Compras no mês<b>${BRL(f.purchases_cents)}</b></div>
+    <div class="stat">CMV estimado pela ficha<b>${BRL(f.cmv_cents)}</b></div>
+    <div class="stat">Perdas no mês<b>${BRL(f.losses_cents)}</b></div>
+    <div class="stat">Ajustes/saldo inicial<b>${BRL(f.adjustments_cents)}</b></div>`;
+  $('invAlerts').innerHTML = invData.alerts.length
+    ? invData.alerts.map((i) => `<div class="line"><span><b>${escInv(i.name)}</b> — saldo ${fmtQty(i.current_stock)} ${escInv(i.unit)} · mínimo ${fmtQty(i.min_stock)} ${escInv(i.unit)}${i.coverage_days !== null ? ` · cobertura ≈ ${fmtQty(i.coverage_days)} dia(s)` : ''}</span><span>comprar ≈ ${fmtQty(i.suggested_qty)} ${escInv(i.unit)}</span></div>`).join('')
+    : '<p class="note">Nenhum alerta. Insumo sem saldo lançado não gera alerta.</p>';
+  $('ingredientList').innerHTML = invData.ingredients.map((i) => `
+    <div class="line"><span><b>${escInv(i.name)}</b>${i.active ? '' : ' (inativo)'}<br>
+      <span class="note">${i.tracking ? `saldo ${fmtQty(i.current_stock)} ${escInv(i.unit)}` : 'sem saldo lançado — não baixa nem alerta'} · mínimo ${fmtQty(i.min_stock)} ${escInv(i.unit)} · custo ${BRL(Math.round(i.cost_cents_per_unit))}/${escInv(i.unit)}${i.supplier ? ' · ' + escInv(i.supplier) : ''}${i.coverage_days !== null ? ` · cobertura ≈ ${fmtQty(i.coverage_days)} dia(s)` : ''}</span></span>
+      <span>${i.alert ? '<span class="badge">Comprar</span> ' : ''}<button class="ghost small" type="button" onclick="editIngredient(${i.id})">Editar</button></span></div>`).join('')
+    || '<p class="note">Nenhum insumo cadastrado.</p>';
+  const currentMov = $('movIngredient').value;
+  $('movIngredient').innerHTML = ingredientOptions(currentMov);
+  const currentRecipeIng = $('recipeIngredient').value;
+  $('recipeIngredient').innerHTML = ingredientOptions(currentRecipeIng);
+  const currentProduct = recipeProductId || $('recipeProduct').value;
+  $('recipeProduct').innerHTML = invData.products
+    .map((p) => `<option value="${p.id}" ${Number(currentProduct) === p.id ? 'selected' : ''}>${escInv(p.category)} — ${escInv(p.name)} (${BRL(p.price_cents)})</option>`).join('');
+  if (!recipeProductId && invData.products.length) {
+    recipeProductId = invData.products[0].id;
+    recipeDraft = (invData.products[0].recipe || []).map((l) => ({ ...l }));
+  }
+  renderRecipeDraft();
+  if (!$('purItems').children.length) addPurchaseItemRow();
+  $('purchaseList').innerHTML = invData.purchases.length
+    ? '<h4>Últimas compras registradas</h4>' + invData.purchases.slice(0, 10).map((p) => `<div class="line"><span>${escInv(p.supplier || 'Fornecedor não informado')}${p.invoice_key ? `<br><span class="note">Nota: ${escInv(p.invoice_key)}</span>` : ''}${p.invoice_url ? `<br><a href="${escInv(p.invoice_url)}" target="_blank" rel="noopener">Abrir nota</a>` : ''}</span><span>${BRL(p.total_cents)}<br><span class="note">${new Date(p.created_at).toLocaleString('pt-BR')}</span></span></div>`).join('')
+    : '';
+  const typeLabels = { purchase: 'Compra', sale: 'Baixa por venda', return: 'Devolução', loss: 'Perda', adjustment: 'Contagem', initial: 'Saldo inicial' };
+  $('movementList').innerHTML = invData.movements.length
+    ? invData.movements.slice(0, 80).map((m) => `<div class="line"><span>${typeLabels[m.type] || escInv(m.type)} — ${escInv(m.ingredient_name)}${m.order_id ? ' · pedido #' + m.order_id : ''}<br><span class="note">${escInv(m.note || '')}</span></span><span>${Number(m.quantity_delta) > 0 ? '+' : ''}${fmtQty(m.quantity_delta)} ${escInv(m.unit)}<br><span class="note">${new Date(m.created_at).toLocaleString('pt-BR')}</span></span></div>`).join('')
+    : '<p class="note">Nenhuma movimentação nesse mês.</p>';
+}
+window.editIngredient = (id) => {
+  const i = invData.ingredients.find((x) => x.id === id);
+  if (!i) return;
+  $('ingId').value = i.id; $('ingName').value = i.name; $('ingUnit').value = i.unit;
+  $('ingInitial').value = ''; $('ingInitial').disabled = i.tracking;
+  $('ingMin').value = i.min_stock; $('ingCost').value = (i.cost_cents_per_unit / 100).toFixed(4);
+  $('ingSupplier').value = i.supplier || ''; $('ingActive').checked = !!i.active;
+  $('ingFormTitle').textContent = 'Editar insumo: ' + i.name;
+  invDirty = true;
+  $('ingName').focus();
+};
+function clearIngredientForm() {
+  $('ingId').value = ''; $('ingName').value = ''; $('ingUnit').value = 'un';
+  $('ingInitial').value = ''; $('ingInitial').disabled = false;
+  $('ingMin').value = 0; $('ingCost').value = ''; $('ingSupplier').value = '';
+  $('ingActive').checked = true; $('ingFormTitle').textContent = 'Adicionar / editar insumo';
+}
+$('ingCancel').onclick = () => { clearIngredientForm(); invDirty = false; };
+$('ingSave').onclick = async () => {
+  try {
+    await api('/api/admin/ingredients', { method: 'POST', body: JSON.stringify({
+      id: $('ingId').value ? Number($('ingId').value) : null,
+      name: $('ingName').value, unit: $('ingUnit').value,
+      initial_stock: $('ingInitial').value === '' ? null : Number($('ingInitial').value),
+      min_stock: Number($('ingMin').value || 0),
+      cost_cents_per_unit: Number($('ingCost').value || 0) * 100,
+      supplier: $('ingSupplier').value, active: $('ingActive').checked,
+    }) });
+    clearIngredientForm(); invDirty = false;
+    $('invMsg').textContent = 'Insumo salvo.';
+    await loadInventory(true);
+  } catch (e) { $('invMsg').textContent = e.message; }
+};
+$('invToggleSave').onclick = async () => {
+  try {
+    const r = await api('/api/admin/inventory/toggle', { method: 'POST', body: JSON.stringify({ enabled: $('invEnabled').checked }) });
+    invDirty = false;
+    $('invMsg').textContent = r.enabled
+      ? 'Controle ativado: pedidos aceitos para preparo baixam os insumos com saldo lançado.'
+      : 'Controle desligado: nenhum insumo baixa nos pedidos.';
+    await loadInventory(true);
+  } catch (e) { $('invMsg').textContent = e.message; }
+};
+$('invMonth').onchange = async () => { invMonth = $('invMonth').value; invDirty = false; await loadInventory(true); };
+
+function addPurchaseItemRow() {
+  const row = document.createElement('div');
+  row.className = 'two pur-item';
+  row.innerHTML = `<div><label>Insumo comprado</label><select class="pur-ing">${ingredientOptions()}</select>
+      <label>Quantidade que entrou</label><input class="pur-qty" type="number" step="0.001" min="0"></div>
+    <div><label>Valor total desse item (R$)</label><input class="pur-total" type="number" step="0.01" min="0">
+      <p style="margin-top:12px"><button type="button" class="ghost small pur-remove">Remover item</button></p></div>`;
+  row.querySelector('.pur-remove').onclick = () => { row.remove(); invDirty = true; };
+  row.addEventListener('input', () => { invDirty = true; });
+  $('purItems').appendChild(row);
+}
+$('purAddItem').onclick = () => { addPurchaseItemRow(); invDirty = true; };
+$('purSave').onclick = async () => {
+  try {
+    const items = [...document.querySelectorAll('.pur-item')].map((row) => ({
+      ingredient_id: Number(row.querySelector('.pur-ing').value),
+      quantity: Number(row.querySelector('.pur-qty').value),
+      total_cents: Math.round(Number(row.querySelector('.pur-total').value || 0) * 100),
+    })).filter((it) => it.ingredient_id && it.quantity > 0);
+    await api('/api/admin/stock-purchases', { method: 'POST', body: JSON.stringify({
+      supplier: $('purSupplier').value, invoice_key: $('purInvoiceKey').value,
+      invoice_url: $('purInvoiceUrl').value, notes: $('purNotes').value, items,
+    }) });
+    $('purSupplier').value = ''; $('purInvoiceKey').value = ''; $('purInvoiceUrl').value = ''; $('purNotes').value = '';
+    $('purItems').innerHTML = ''; invDirty = false;
+    $('purMsg').textContent = 'Compra registrada e entrada feita no estoque.';
+    await loadInventory(true);
+  } catch (e) { $('purMsg').textContent = e.message; }
+};
+$('movSave').onclick = async () => {
+  try {
+    const type = $('movType').value;
+    await api('/api/admin/stock-movements', { method: 'POST', body: JSON.stringify({
+      ingredient_id: Number($('movIngredient').value), type,
+      quantity: type === 'loss' ? Number($('movQty').value) : null,
+      counted_stock: type === 'adjustment' ? Number($('movQty').value) : null,
+      note: $('movNote').value,
+    }) });
+    $('movQty').value = ''; $('movNote').value = ''; invDirty = false;
+    $('movMsg').textContent = 'Movimentação registrada.';
+    await loadInventory(true);
+  } catch (e) { $('movMsg').textContent = e.message; }
+};
+function renderRecipeDraft() {
+  const product = invData && invData.products.find((p) => p.id === Number(recipeProductId));
+  $('recipeCost').textContent = product
+    ? (product.recipe_cost_cents === null
+      ? 'Sem ficha salva ainda para esse produto.'
+      : `Custo estimado da ficha salva: ${BRL(product.recipe_cost_cents)} · margem ${BRL(product.margin_cents)} (${fmtQty(product.margin_percent)}%) sobre ${BRL(product.price_cents)}.`)
+    : '';
+  $('recipeLines').innerHTML = recipeDraft.length
+    ? recipeDraft.map((l, idx) => `<div class="line"><span>${escInv(l.ingredient_name)} — ${fmtQty(l.quantity)} ${escInv(l.unit)}</span><button class="ghost small" type="button" onclick="removeRecipeLine(${idx})">Remover</button></div>`).join('')
+    : '<p class="note">Ficha vazia: esse produto não baixa insumo.</p>';
+}
+window.removeRecipeLine = (idx) => { recipeDraft.splice(idx, 1); invDirty = true; renderRecipeDraft(); };
+$('recipeProduct').onchange = () => {
+  recipeProductId = Number($('recipeProduct').value);
+  const product = invData.products.find((p) => p.id === recipeProductId);
+  recipeDraft = product ? (product.recipe || []).map((l) => ({ ...l })) : [];
+  invDirty = false;
+  renderRecipeDraft();
+};
+$('recipeAdd').onclick = () => {
+  const ingredientId = Number($('recipeIngredient').value);
+  const quantity = Number($('recipeQty').value);
+  const ingredient = invData.ingredients.find((i) => i.id === ingredientId);
+  if (!ingredient || !(quantity > 0)) { $('recipeMsg').textContent = 'Escolha o insumo e a quantidade.'; return; }
+  const existing = recipeDraft.find((l) => l.ingredient_id === ingredientId);
+  if (existing) existing.quantity = quantity;
+  else recipeDraft.push({ ingredient_id: ingredientId, ingredient_name: ingredient.name, unit: ingredient.unit, quantity });
+  $('recipeQty').value = ''; invDirty = true;
+  $('recipeMsg').textContent = '';
+  renderRecipeDraft();
+};
+$('recipeSave').onclick = async () => {
+  try {
+    await api(`/api/admin/products/${recipeProductId}/recipe`, { method: 'POST', body: JSON.stringify({
+      lines: recipeDraft.map((l) => ({ ingredient_id: l.ingredient_id, quantity: l.quantity })),
+    }) });
+    invDirty = false;
+    $('recipeMsg').textContent = 'Ficha técnica salva.';
+    await loadInventory(true);
+  } catch (e) { $('recipeMsg').textContent = e.message; }
 };
