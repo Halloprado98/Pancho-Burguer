@@ -154,3 +154,56 @@ CREATE TABLE IF NOT EXISTS exception_events (
 );
 CREATE INDEX IF NOT EXISTS idx_exception_events_created ON exception_events(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_exception_events_type ON exception_events(type);
+
+-- Estoque de insumos / gestão (2026-12-08)
+-- current_stock NULL = saldo inicial ainda não lançado: não baixa nem alerta.
+CREATE TABLE IF NOT EXISTS ingredients (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  unit TEXT NOT NULL DEFAULT 'un',
+  current_stock NUMERIC,
+  min_stock NUMERIC NOT NULL DEFAULT 0,
+  cost_cents_per_unit NUMERIC NOT NULL DEFAULT 0,
+  supplier TEXT NOT NULL DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ingredients_name_lower ON ingredients (LOWER(name));
+CREATE TABLE IF NOT EXISTS product_recipes (
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  ingredient_id INTEGER NOT NULL REFERENCES ingredients(id),
+  quantity NUMERIC NOT NULL CHECK (quantity > 0),
+  PRIMARY KEY (product_id, ingredient_id)
+);
+CREATE TABLE IF NOT EXISTS stock_purchases (
+  id SERIAL PRIMARY KEY,
+  supplier TEXT NOT NULL DEFAULT '',
+  invoice_key TEXT NOT NULL DEFAULT '',
+  invoice_url TEXT NOT NULL DEFAULT '',
+  total_cents INTEGER NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '',
+  month_key TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS stock_movements (
+  id SERIAL PRIMARY KEY,
+  ingredient_id INTEGER NOT NULL REFERENCES ingredients(id),
+  order_id INTEGER REFERENCES orders(id),
+  purchase_id INTEGER REFERENCES stock_purchases(id),
+  type TEXT NOT NULL,
+  quantity_delta NUMERIC NOT NULL,
+  unit_cost_cents NUMERIC NOT NULL DEFAULT 0,
+  total_cost_cents INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  month_key TEXT NOT NULL,
+  idempotency_key TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_movements_idempotency
+  ON stock_movements(idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_stock_movements_month ON stock_movements(month_key, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_ingredient ON stock_movements(ingredient_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_order ON stock_movements(order_id);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS ingredient_stock_applied_at TIMESTAMP;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS ingredient_stock_reversed_at TIMESTAMP;
