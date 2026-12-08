@@ -29,6 +29,7 @@
       <button type="button" data-tab="finance">Financeiro</button>
       <button type="button" data-tab="customers">Clientes</button>
       <button type="button" data-tab="menu">Cardápio</button>
+      <button type="button" data-tab="inventory">Estoque &amp; gestão</button>
       <button type="button" data-tab="zones">Taxas de entrega</button>
       <button type="button" data-tab="settings">Ajustes</button>
       <button type="button" data-tab="counter">Novo pedido (balcão)</button>
@@ -111,6 +112,95 @@
       </div>
       <input type="hidden" id="pId">
       <h3>Cardápio</h3><div id="menuList"></div>
+    </div>
+
+    <div id="tab-inventory" class="hidden">
+      <h3>Estoque de insumos &amp; gestão</h3>
+      <p class="note">Área separada da loja: o cliente não vê nada daqui. O controle começa <b>desligado</b> e sem saldo inventado. Para ativar: confira as fichas técnicas, lance o saldo inicial de cada insumo (ou registre uma compra) e ligue o controle abaixo. Com ele ligado, todo pedido aceito para preparo baixa os insumos da ficha técnica uma única vez; Pix não pago não baixa; cancelamento depois da baixa devolve.</p>
+      <label><input type="checkbox" id="invEnabled" style="width:auto"> Ativar baixa automática de insumos nos pedidos</label>
+      <p style="margin-top:8px"><button id="invToggleSave" type="button">Salvar ativação</button></p>
+      <p id="invMsg" class="note"></p>
+
+      <label>Ver movimentações e gestão do mês</label>
+      <input id="invMonth" type="month">
+      <p class="note">Compras, CMV, perdas e ajustes ficam salvos por mês, sem zerar na virada.</p>
+      <div class="two" id="invFinance"></div>
+
+      <h3>Alertas e lista de compras sugerida</h3>
+      <div id="invAlerts"></div>
+
+      <h3 id="ingFormTitle">Adicionar / editar insumo</h3>
+      <input type="hidden" id="ingId">
+      <div class="two">
+        <div>
+          <label>Nome</label><input id="ingName" placeholder="Ex.: Pão brioche">
+          <label>Unidade</label><input id="ingUnit" placeholder="un, g, kg, ml, fatia…" value="un">
+          <label>Saldo inicial (só na primeira vez; vazio = ainda sem controle)</label>
+          <input id="ingInitial" type="number" step="0.001" min="0" placeholder="Ex.: 60">
+        </div>
+        <div>
+          <label>Estoque mínimo / segurança</label><input id="ingMin" type="number" step="0.001" min="0" value="0">
+          <label>Custo por unidade (R$)</label><input id="ingCost" type="number" step="0.0001" min="0" placeholder="Ex.: 0,98">
+          <label>Fornecedor</label><input id="ingSupplier" placeholder="Ex.: Atacadão">
+          <label><input type="checkbox" id="ingActive" checked style="width:auto"> Insumo ativo</label>
+        </div>
+      </div>
+      <p style="margin-top:12px"><button id="ingSave" type="button">Salvar insumo</button>
+      <button id="ingCancel" type="button" class="ghost">Cancelar / Novo insumo</button></p>
+      <div id="ingredientList" style="margin-top:16px"></div>
+
+      <h3>Registrar compra / nota</h3>
+      <p class="note">Lance a compra e, se tiver, guarde a chave ou o link da nota fiscal. Esta versão <b>não lê o QR Code da NFC-e automaticamente</b>: os itens são conferidos e lançados aqui, e a entrada soma no estoque.</p>
+      <div class="two">
+        <div>
+          <label>Fornecedor / onde comprou</label><input id="purSupplier" placeholder="Ex.: Atacadão">
+          <label>Chave da nota (opcional)</label><input id="purInvoiceKey" placeholder="Chave da NFC-e/NF-e">
+        </div>
+        <div>
+          <label>Link da nota (opcional)</label><input id="purInvoiceUrl" placeholder="https://…">
+          <label>Observações</label><input id="purNotes" placeholder="Ex.: compra da manhã">
+        </div>
+      </div>
+      <div id="purItems"></div>
+      <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <button id="purAddItem" type="button" class="ghost">+ Adicionar item da compra</button>
+        <button id="purSave" type="button">Registrar compra e dar entrada</button>
+      </p>
+      <p id="purMsg" class="note"></p>
+      <div id="purchaseList"></div>
+
+      <h3>Perda / quebra ou contagem</h3>
+      <div class="two">
+        <div>
+          <label>Insumo</label><select id="movIngredient"></select>
+          <label>Tipo</label>
+          <select id="movType"><option value="loss">Perda / quebra</option><option value="adjustment">Contagem (informar saldo contado)</option></select>
+        </div>
+        <div>
+          <label>Quantidade perdida ou saldo contado</label><input id="movQty" type="number" step="0.001" min="0">
+          <label>Motivo / observação</label><input id="movNote" placeholder="Ex.: venceu, caiu, contagem de sexta">
+        </div>
+      </div>
+      <p style="margin-top:12px"><button id="movSave" type="button">Registrar movimentação</button></p>
+      <p id="movMsg" class="note"></p>
+
+      <h3>Ficha técnica por produto</h3>
+      <p class="note">Escolha o lanche/produto e confira quanto ele consome de cada insumo. As fichas iniciais são uma sugestão a partir dos ingredientes do cardápio — ajuste para a receita real da casa.</p>
+      <label>Produto</label><select id="recipeProduct"></select>
+      <div id="recipeCost" class="note" style="margin:8px 0"></div>
+      <div id="recipeLines"></div>
+      <div class="two">
+        <div><label>Adicionar insumo</label><select id="recipeIngredient"></select></div>
+        <div><label>Quantidade por unidade vendida</label><input id="recipeQty" type="number" step="0.001" min="0" placeholder="Ex.: 1 ou 30"></div>
+      </div>
+      <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <button id="recipeAdd" type="button" class="ghost">+ Adicionar à ficha</button>
+        <button id="recipeSave" type="button">Salvar ficha técnica</button>
+      </p>
+      <p id="recipeMsg" class="note"></p>
+
+      <h3>Movimentações do mês</h3>
+      <div id="movementList"></div>
     </div>
 
     <div id="tab-zones" class="hidden">
