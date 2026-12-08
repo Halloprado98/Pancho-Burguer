@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { pool, init } = require('./db/db');
 const { validNewPassword, pointsCashbackPercent, pointsRedemption, loginLockMinutes, verifyMercadoPagoSignature, pixPaymentMatchesOrder, receiptWidthMm, productAvailable, estimatedMinutes, requiredMinOrderCents, toCsv } = require('./lib/pancho-rules');
 const { matchDeliveryZone, routeDistanceKm } = require('./lib/delivery-route');
+const { INGREDIENT_SEED, recipeForProduct, monthKeySaoPaulo, coverageDays, suggestedPurchaseQty } = require('./lib/inventory');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -62,7 +63,7 @@ const digits = (s) => String(s || '').replace(/\D/g, '');
 
 async function getSettings() {
   const { rows } = await pool.query('SELECT key, value FROM settings');
-  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10', receipt_width_mm: '80', prep_minutes: '25', min_order_cents: '0', min_order_far_cents: '0', min_order_far_km: '15', shop_point_confirmed: 'false', domain_configured: 'false', hosting_paid: 'false', photos_real_confirmed: 'false' };
+  const s = { whatsapp: '5547988493651', pix_key: '', pix_name: '', shop_lat: '-26.47291', shop_lng: '-48.95569', address: 'R. Bonifácio Valer, 20 — Bananal do Sul, Guaramirim/SC, CEP 89275-090', hours: 'Ter a Dom, a partir das 18h', points_enabled: 'false', points_per_real: '1', points_discount_cents_per_point: '2', points_min_redeem: '200', points_validity_days: '180', points_max_discount_percent: '10', receipt_width_mm: '80', prep_minutes: '25', min_order_cents: '0', min_order_far_cents: '0', min_order_far_km: '15', shop_point_confirmed: 'false', domain_configured: 'false', hosting_paid: 'false', photos_real_confirmed: 'false', ingredient_stock_enabled: 'false' };
   for (const r of rows) s[r.key] = r.value;
   return s;
 }
@@ -114,6 +115,144 @@ async function restoreStockForOrder(order) {
   try { items = JSON.parse(order.items_json || '[]'); } catch (e) { items = []; }
   await releaseReservedStock(items);
   await pool.query('UPDATE orders SET stock_restored = TRUE WHERE id = $1', [order.id]).catch(() => {});
+}
+
+// ---------- estoque de insumos / gestão ----------
+// Baixa só quando o controle está ativado pelo dono E o insumo tem saldo
+// lançado (current_stock NOT NULL). Sem saldo inicial, nada baixa e nenhum
+// alerta falso aparece. A baixa é idempotente por pedido+insumo.
+async function seedIngredientsOnce() {
+  const flag = await pool.query("SELECT value FROM settings WHERE key = 'ingredient_seed_v1'");
+  if (flag.rows.length) return;
+  for (const [name, unit, minStock] of INGREDIENT_SEED) {
+    await pool.query(
+      `INSERT INTO ingredients(name, unit, current_stock, min_stock, cost_cents_per_unit, supplier, active)
+       VALUES($1,$2,NULL,$3,0,'',TRUE) ON CONFLICT (LOWER(name)) DO NOTHING`,
+      [name, unit, minStock]);
+  }
+  const [products, ingredients] = await Promise.all([
+    pool.query('SELECT id, name, description, category FROM products'),
+    pool.query('SELECT id, name FROM ingredients'),
+  ]);
+  const byName = new Map(ingredients.rows.map((i) => [i.name.toLowerCase(), i.id]));
+  for (const product of products.rows) {
+    for (const line of recipeForProduct(product)) {
+      const ingredientId = byName.get(line.ingredient.toLowerCase());
+      if (!ingredientId) continue;
+      await pool.query(
+        `INSERT INTO product_recipes(product_id, ingredient_id, quantity) VALUES($1,$2,$3)
+         ON CONFLICT (product_id, ingredient_id) DO NOTHING`,
+        [product.id, ingredientId, line.quantity]);
+    }
+  }
+  await pool.query("INSERT INTO settings(key, value) VALUES('ingredient_seed_v1','true') ON CONFLICT(key) DO NOTHING");
+}
+
+async function applyIngredientStockForOrder(order) {
+  if (!order || order.status === 'cancelled') return { applied: false };
+  if (order.payment_method === 'pix' && !order.pix_confirmed) return { applied: false, reason: 'pix_unpaid' };
+  const settings = await getSettings();
+  if (String(settings.ingredient_stock_enabled) !== 'true') return { applied: false, reason: 'disabled' };
+  let items = [];
+  try { items = JSON.parse(order.items_json || '[]'); } catch (e) { items = []; }
+  if (!items.length) return { applied: false };
+  const client = await pool.connect();
+  const shortages = [];
+  try {
+    await client.query('BEGIN');
+    const claim = await client.query(
+      `UPDATE orders SET ingredient_stock_applied_at = CURRENT_TIMESTAMP
+        WHERE id = $1 AND ingredient_stock_applied_at IS NULL AND status <> 'cancelled'
+          AND (payment_method <> 'pix' OR pix_confirmed = TRUE)
+        RETURNING *`, [order.id]);
+    if (!claim.rows.length) { await client.query('ROLLBACK'); return { applied: false, duplicate: true }; }
+    const productIds = items.map((i) => Number(i.id)).filter(Boolean);
+    const { rows: recipeRows } = await client.query(
+      `SELECT pr.product_id, pr.ingredient_id, pr.quantity, i.name, i.unit,
+              i.current_stock, i.min_stock, i.cost_cents_per_unit, i.active
+         FROM product_recipes pr JOIN ingredients i ON i.id = pr.ingredient_id
+        WHERE pr.product_id = ANY($1) AND i.active = TRUE AND i.current_stock IS NOT NULL
+        FOR UPDATE OF i`, [productIds]);
+    const qtyByProduct = new Map(items.map((i) => [Number(i.id), Number(i.qty) || 0]));
+    const totals = new Map();
+    for (const row of recipeRows) {
+      const qty = Number(row.quantity) * (qtyByProduct.get(Number(row.product_id)) || 0);
+      if (qty <= 0) continue;
+      const cur = totals.get(row.ingredient_id) || { ...row, totalQty: 0 };
+      cur.totalQty += qty;
+      totals.set(row.ingredient_id, cur);
+    }
+    for (const row of totals.values()) {
+      const before = Number(row.current_stock);
+      const after = before - row.totalQty;
+      const unitCost = Number(row.cost_cents_per_unit) || 0;
+      const inserted = await client.query(
+        `INSERT INTO stock_movements(ingredient_id, order_id, type, quantity_delta,
+           unit_cost_cents, total_cost_cents, note, month_key, idempotency_key)
+         VALUES($1,$2,'sale',$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id`,
+        [row.ingredient_id, order.id, -row.totalQty, unitCost,
+         Math.round(row.totalQty * unitCost), `Baixa do pedido #${order.id}`,
+         monthKeySaoPaulo(), `order:${order.id}:ingredient:${row.ingredient_id}:sale`]);
+      if (inserted.rows.length) {
+        await client.query(
+          'UPDATE ingredients SET current_stock = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1',
+          [row.ingredient_id, after]);
+        if (after < 0 || after <= Number(row.min_stock || 0)) {
+          shortages.push(`${row.name}: ${after} ${row.unit} (mínimo ${row.min_stock} ${row.unit})`);
+        }
+      }
+    }
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally { client.release(); }
+  if (shortages.length) {
+    await logException('ingredient_shortage', {
+      orderId: order.id, phone: order.customer_phone,
+      details: 'Estoque de insumo no mínimo/negativo após o pedido: ' + shortages.join('; '),
+    });
+  }
+  return { applied: true, shortages };
+}
+
+async function reverseIngredientStockForOrder(order) {
+  if (!order || !order.ingredient_stock_applied_at || order.ingredient_stock_reversed_at) {
+    return { reversed: false };
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const claim = await client.query(
+      `UPDATE orders SET ingredient_stock_reversed_at = CURRENT_TIMESTAMP
+        WHERE id = $1 AND ingredient_stock_applied_at IS NOT NULL
+          AND ingredient_stock_reversed_at IS NULL RETURNING *`, [order.id]);
+    if (!claim.rows.length) { await client.query('ROLLBACK'); return { reversed: false, duplicate: true }; }
+    const { rows: sales } = await client.query(
+      `SELECT * FROM stock_movements WHERE order_id = $1 AND type = 'sale' FOR UPDATE`, [order.id]);
+    for (const sale of sales) {
+      const qty = Math.abs(Number(sale.quantity_delta));
+      const inserted = await client.query(
+        `INSERT INTO stock_movements(ingredient_id, order_id, type, quantity_delta,
+           unit_cost_cents, total_cost_cents, note, month_key, idempotency_key)
+         VALUES($1,$2,'return',$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING id`,
+        [sale.ingredient_id, order.id, qty, sale.unit_cost_cents,
+         -Math.abs(Number(sale.total_cost_cents) || 0),
+         `Devolução do pedido cancelado #${order.id}`, monthKeySaoPaulo(),
+         `order:${order.id}:ingredient:${sale.ingredient_id}:return`]);
+      if (inserted.rows.length) {
+        await client.query(
+          `UPDATE ingredients SET current_stock = current_stock + $2, updated_at = CURRENT_TIMESTAMP
+            WHERE id = $1 AND current_stock IS NOT NULL`,
+          [sale.ingredient_id, qty]);
+      }
+    }
+    await client.query('COMMIT');
+    return { reversed: true };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally { client.release(); }
 }
 
 // ---------- Google / e-mail / pontos ----------
@@ -1352,7 +1491,7 @@ app.get('/api/admin/data', requireAdmin, async (req, res) => {
     })),
     settings, zones,
     exceptions: (() => {
-      const labels = { pix_expired: 'Pix expirado/não pago', cancelled_after_ready: 'Cancelado depois de pronto', address_problem: 'Endereço problemático', duplicate_blocked: 'Duplicado bloqueado', item_unavailable: 'Item indisponível tentado' };
+      const labels = { pix_expired: 'Pix expirado/não pago', cancelled_after_ready: 'Cancelado depois de pronto', address_problem: 'Endereço problemático', duplicate_blocked: 'Duplicado bloqueado', item_unavailable: 'Item indisponível tentado', ingredient_shortage: 'Insumo no mínimo/faltando' };
       const counts = {};
       for (const e of exceptions.rows) counts[e.type] = (counts[e.type] || 0) + 1;
       const byPhone = {};
@@ -1373,6 +1512,7 @@ app.get('/api/admin/data', requireAdmin, async (req, res) => {
       { key: 'photos', label: 'Fotos reais dos produtos', done: String(settings.photos_real_confirmed) === 'true' || (products.rows.length > 0 && products.rows.every((prod) => !!prod.image_key)), hint: `${products.rows.filter((prod) => !!prod.image_key).length}/${products.rows.length} produtos com foto própria; pedir fotos reais ao dono` },
       { key: 'domain', label: 'Domínio próprio', done: String(settings.domain_configured) === 'true', hint: 'Comprar panchoburguer.com.br no nome do dono após aprovação e apontar DNS' },
       { key: 'hosting', label: 'Hospedagem paga sempre ligada', done: String(settings.hosting_paid) === 'true', hint: 'Trocar Render Free pela instância paga mais barata no go-live' },
+      { key: 'ingredient_stock', label: 'Estoque de insumos ativado', done: String(settings.ingredient_stock_enabled) === 'true', hint: 'Na aba Estoque & gestão: lançar saldo inicial dos insumos, conferir fichas técnicas e ativar o controle' },
       { key: 'admin_password', label: 'Senha definitiva do admin', done: !!process.env.ADMIN_PASSWORD, hint: process.env.ADMIN_PASSWORD ? 'Senha definida no ambiente' : 'Definir senha forte no Render; não usar demonstração' },
     ],
     integrations: {
@@ -1398,10 +1538,15 @@ app.post('/api/admin/orders/:id/status', requireAdmin, async (req, res) => {
   }
   await pool.query('UPDATE orders SET status = $1 WHERE id = $2', [status, o.id]);
   await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [o.id, status]);
+  if (['preparing', 'out', 'delivered'].includes(status)) {
+    await applyIngredientStockForOrder({ ...o, status }).catch((e) => console.warn('[estoque] falha na baixa de insumos do pedido', o.id, e.message));
+  }
   if (status === 'delivered') await awardPointsForOrder({ ...o, status });
   if (status === 'cancelled' && o.status !== 'cancelled') {
     await reversePointsForCancel(o);
     await restoreStockForOrder(o);
+    const fresh = await pool.query('SELECT * FROM orders WHERE id = $1', [o.id]);
+    await reverseIngredientStockForOrder(fresh.rows[0] || o).catch((e) => console.warn('[estoque] falha na devolução de insumos do pedido', o.id, e.message));
     if (['preparing', 'out'].includes(o.status)) {
       await logException('cancelled_after_ready', { orderId: o.id, phone: o.customer_phone, details: `Cancelado depois de entrar em preparo/entrega (estava: ${o.status}).` });
     }
@@ -1475,6 +1620,10 @@ app.post('/api/admin/orders', requireAdmin, async (req, res) => {
         [customer.id, rows[0].id, -built.pointsRedeemed, `Pontos usados no pedido #${rows[0].id}`]);
     }
     await pool.query('INSERT INTO order_events(order_id, status) VALUES($1, $2)', [rows[0].id, 'new']);
+    if (b.payment_method !== 'pix') {
+      const created = await pool.query('SELECT * FROM orders WHERE id = $1', [rows[0].id]);
+      await applyIngredientStockForOrder(created.rows[0]).catch((e) => console.warn('[estoque] falha na baixa do pedido manual', rows[0].id, e.message));
+    }
     res.json({ ok: true, order_id: rows[0].id, total_cents: built.total, estimated: built.estimated });
   } catch (e) {
     if (e.code === 'unavailable') await logException('item_unavailable', { phone: digits((req.body || {}).customer_phone || ''), details: 'Pedido manual: ' + e.message });
@@ -1606,7 +1755,7 @@ app.post('/api/admin/zones', requireAdmin, async (req, res) => {
 });
 
 app.post('/api/admin/settings', requireAdmin, async (req, res) => {
-  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days', 'points_max_discount_percent', 'receipt_width_mm', 'prep_minutes', 'min_order_cents', 'min_order_far_cents', 'min_order_far_km', 'shop_point_confirmed', 'domain_configured', 'hosting_paid', 'photos_real_confirmed'];
+  const allowed = ['whatsapp', 'pix_key', 'pix_name', 'shop_lat', 'shop_lng', 'address', 'hours', 'points_enabled', 'points_per_real', 'points_discount_cents_per_point', 'points_min_redeem', 'points_validity_days', 'points_max_discount_percent', 'receipt_width_mm', 'prep_minutes', 'min_order_cents', 'min_order_far_cents', 'min_order_far_km', 'shop_point_confirmed', 'domain_configured', 'hosting_paid', 'photos_real_confirmed', 'ingredient_stock_enabled'];
   if (req.body.prep_minutes !== undefined) req.body.prep_minutes = String(Math.min(180, Math.max(5, Math.round(Number(req.body.prep_minutes) || 25))));
   for (const k of ['min_order_cents', 'min_order_far_cents']) if (req.body[k] !== undefined) req.body[k] = String(Math.max(0, Math.round(Number(req.body[k]) || 0)));
   if (req.body.min_order_far_km !== undefined) req.body.min_order_far_km = String(Math.max(0, Number(req.body.min_order_far_km) || 0));
@@ -1617,6 +1766,310 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
     }
   }
   res.json({ ok: true, settings: await getSettings() });
+});
+
+// ---------- estoque de insumos / gestão (só admin) ----------
+const numOrNull = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
+
+app.get('/api/admin/inventory', requireAdmin, async (req, res) => {
+  try {
+    const monthParam = String(req.query.month || '');
+    const month = /^\d{4}-\d{2}$/.test(monthParam) ? monthParam : monthKeySaoPaulo();
+    const [settings, ingredients, recipes, products, movements, purchases, consumption, monthRows] = await Promise.all([
+      getSettings(),
+      pool.query('SELECT * FROM ingredients ORDER BY active DESC, name'),
+      pool.query(`SELECT pr.product_id, pr.ingredient_id, pr.quantity, i.name AS ingredient_name, i.unit, i.cost_cents_per_unit
+                    FROM product_recipes pr JOIN ingredients i ON i.id = pr.ingredient_id
+                   ORDER BY pr.product_id, i.name`),
+      pool.query('SELECT id, name, category, price_cents, active FROM products ORDER BY category, name'),
+      pool.query(`SELECT m.*, i.name AS ingredient_name, i.unit
+                    FROM stock_movements m JOIN ingredients i ON i.id = m.ingredient_id
+                   WHERE m.month_key = $1 ORDER BY m.id DESC LIMIT 300`, [month]),
+      pool.query('SELECT * FROM stock_purchases ORDER BY id DESC LIMIT 50'),
+      pool.query(`SELECT ingredient_id, COALESCE(SUM(-quantity_delta),0) AS consumed
+                    FROM stock_movements
+                   WHERE type = 'sale' AND created_at >= NOW() - INTERVAL '30 days'
+                   GROUP BY ingredient_id`),
+      pool.query(`SELECT DISTINCT month_key FROM stock_movements
+                   UNION SELECT DISTINCT month_key FROM stock_purchases ORDER BY 1 DESC`),
+    ]);
+    const consumedById = new Map(consumption.rows.map((r) => [r.ingredient_id, Number(r.consumed) || 0]));
+    const ingredientRows = ingredients.rows.map((i) => {
+      const consumed30 = consumedById.get(i.id) || 0;
+      const coverage = coverageDays(i.current_stock, consumed30);
+      const tracking = i.current_stock !== null && i.current_stock !== undefined;
+      const alert = !!(i.active && tracking && (Number(i.current_stock) <= Number(i.min_stock || 0) || (coverage !== null && coverage <= 2)));
+      return {
+        ...i,
+        current_stock: tracking ? Number(i.current_stock) : null,
+        min_stock: Number(i.min_stock || 0),
+        cost_cents_per_unit: Number(i.cost_cents_per_unit || 0),
+        tracking,
+        consumed_30d: consumed30,
+        coverage_days: coverage === null ? null : Math.round(coverage * 10) / 10,
+        alert,
+        suggested_qty: alert ? suggestedPurchaseQty({ currentStock: i.current_stock, minStock: i.min_stock, consumedLast30Days: consumed30 }) : 0,
+      };
+    });
+    const recipesByProduct = new Map();
+    for (const r of recipes.rows) {
+      if (!recipesByProduct.has(r.product_id)) recipesByProduct.set(r.product_id, []);
+      recipesByProduct.get(r.product_id).push({
+        ingredient_id: r.ingredient_id, ingredient_name: r.ingredient_name,
+        unit: r.unit, quantity: Number(r.quantity),
+        cost_cents: Math.round(Number(r.quantity) * Number(r.cost_cents_per_unit || 0)),
+      });
+    }
+    const productRows = products.rows.map((prod) => {
+      const recipe = recipesByProduct.get(prod.id) || [];
+      const cost = recipe.reduce((sum, line) => sum + line.cost_cents, 0);
+      return {
+        ...prod, recipe,
+        recipe_cost_cents: recipe.length ? cost : null,
+        margin_cents: recipe.length ? prod.price_cents - cost : null,
+        margin_percent: recipe.length && prod.price_cents > 0
+          ? Math.round(((prod.price_cents - cost) / prod.price_cents) * 1000) / 10 : null,
+      };
+    });
+    const finance = { month_key: month, purchases_cents: 0, cmv_cents: 0, losses_cents: 0, adjustments_cents: 0, movements: movements.rows.length };
+    for (const m of movements.rows) {
+      if (m.type === 'purchase') finance.purchases_cents += Number(m.total_cost_cents) || 0;
+      if (m.type === 'sale' || m.type === 'return') finance.cmv_cents += Number(m.total_cost_cents) || 0;
+      if (m.type === 'loss') finance.losses_cents += Math.abs(Number(m.total_cost_cents) || 0);
+      if (m.type === 'adjustment' || m.type === 'initial') finance.adjustments_cents += Number(m.total_cost_cents) || 0;
+    }
+    const months = [...new Set([month, ...monthRows.rows.map((r) => r.month_key)])].sort().reverse();
+    res.json({
+      enabled: String(settings.ingredient_stock_enabled) === 'true',
+      month_key: month, months,
+      ingredients: ingredientRows,
+      alerts: ingredientRows.filter((i) => i.alert),
+      shopping_list: ingredientRows.filter((i) => i.alert && i.suggested_qty > 0),
+      products: productRows,
+      purchases: purchases.rows,
+      movements: movements.rows.map((m) => ({ ...m, quantity_delta: Number(m.quantity_delta) })),
+      finance,
+    });
+  } catch (e) {
+    console.error('[estoque] erro ao carregar inventário', e.message);
+    res.status(500).json({ error: 'Não foi possível carregar o estoque de insumos.' });
+  }
+});
+
+app.post('/api/admin/inventory/toggle', requireAdmin, async (req, res) => {
+  const enabled = !!(req.body && req.body.enabled);
+  await pool.query(
+    "INSERT INTO settings(key, value) VALUES('ingredient_stock_enabled',$1) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value",
+    [enabled ? 'true' : 'false']);
+  res.json({ ok: true, enabled });
+});
+
+app.post('/api/admin/ingredients', requireAdmin, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const name = String(b.name || '').trim();
+    const unit = String(b.unit || 'un').trim().slice(0, 20) || 'un';
+    if (!name) return res.status(400).json({ error: 'Informe o nome do insumo.' });
+    const minStock = Math.max(0, Number(b.min_stock) || 0);
+    const cost = Math.max(0, Number(b.cost_cents_per_unit) || 0);
+    const supplier = String(b.supplier || '').trim().slice(0, 120);
+    const initial = numOrNull(b.initial_stock);
+    if (initial !== null && (!Number.isFinite(initial) || initial < 0)) {
+      return res.status(400).json({ error: 'Saldo inicial inválido.' });
+    }
+    if (b.id) {
+      const found = await pool.query('SELECT * FROM ingredients WHERE id = $1', [b.id]);
+      if (!found.rows.length) return res.status(404).json({ error: 'Insumo não encontrado.' });
+      const current = found.rows[0];
+      const { rows } = await pool.query(
+        `UPDATE ingredients SET name=$2, unit=$3, min_stock=$4, cost_cents_per_unit=$5,
+           supplier=$6, active=$7, updated_at=CURRENT_TIMESTAMP WHERE id=$1 RETURNING *`,
+        [b.id, name, unit, minStock, cost, supplier, b.active !== false]);
+      let ingredient = rows[0];
+      if (initial !== null && (current.current_stock === null || current.current_stock === undefined)) {
+        const upd = await pool.query(
+          'UPDATE ingredients SET current_stock=$2, updated_at=CURRENT_TIMESTAMP WHERE id=$1 RETURNING *',
+          [b.id, initial]);
+        ingredient = upd.rows[0];
+        await pool.query(
+          `INSERT INTO stock_movements(ingredient_id, type, quantity_delta, unit_cost_cents,
+             total_cost_cents, note, month_key) VALUES($1,'initial',$2,$3,$4,$5,$6)`,
+          [b.id, initial, cost, Math.round(initial * cost), 'Saldo inicial lançado pelo dono', monthKeySaoPaulo()]);
+      }
+      return res.json({ ok: true, ingredient });
+    }
+    const { rows } = await pool.query(
+      `INSERT INTO ingredients(name, unit, current_stock, min_stock, cost_cents_per_unit, supplier, active)
+       VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [name, unit, initial, minStock, cost, supplier, b.active !== false]);
+    if (initial !== null) {
+      await pool.query(
+        `INSERT INTO stock_movements(ingredient_id, type, quantity_delta, unit_cost_cents,
+           total_cost_cents, note, month_key) VALUES($1,'initial',$2,$3,$4,$5,$6)`,
+        [rows[0].id, initial, cost, Math.round(initial * cost), 'Saldo inicial lançado pelo dono', monthKeySaoPaulo()]);
+    }
+    res.json({ ok: true, ingredient: rows[0] });
+  } catch (e) {
+    if (e.code === '23505') return res.status(400).json({ error: 'Já existe um insumo com esse nome.' });
+    res.status(500).json({ error: 'Não foi possível salvar o insumo.' });
+  }
+});
+
+app.post('/api/admin/products/:id/recipe', requireAdmin, async (req, res) => {
+  try {
+    const productId = Number(req.params.id);
+    const lines = Array.isArray(req.body && req.body.lines) ? req.body.lines : [];
+    const clean = [];
+    const seen = new Set();
+    for (const line of lines) {
+      const ingredientId = Number(line.ingredient_id);
+      const quantity = Number(line.quantity);
+      if (!ingredientId || !Number.isFinite(quantity) || quantity <= 0 || seen.has(ingredientId)) continue;
+      seen.add(ingredientId);
+      clean.push({ ingredientId, quantity });
+    }
+    const product = await pool.query('SELECT id FROM products WHERE id = $1', [productId]);
+    if (!product.rows.length) return res.status(404).json({ error: 'Produto não encontrado.' });
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM product_recipes WHERE product_id = $1', [productId]);
+      for (const line of clean) {
+        await client.query(
+          'INSERT INTO product_recipes(product_id, ingredient_id, quantity) VALUES($1,$2,$3)',
+          [productId, line.ingredientId, line.quantity]);
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally { client.release(); }
+    res.json({ ok: true, lines: clean.length });
+  } catch (e) {
+    res.status(500).json({ error: 'Não foi possível salvar a ficha técnica.' });
+  }
+});
+
+app.post('/api/admin/stock-purchases', requireAdmin, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const items = Array.isArray(b.items) ? b.items : [];
+    const clean = items.map((it) => ({
+      ingredientId: Number(it.ingredient_id),
+      quantity: Number(it.quantity),
+      totalCents: Math.max(0, Math.round(Number(it.total_cents) || 0)),
+      unitCostCents: it.unit_cost_cents === undefined || it.unit_cost_cents === null || it.unit_cost_cents === ''
+        ? null : Math.max(0, Number(it.unit_cost_cents) || 0),
+    })).filter((it) => it.ingredientId && Number.isFinite(it.quantity) && it.quantity > 0);
+    if (!clean.length) return res.status(400).json({ error: 'Informe ao menos um insumo comprado com quantidade.' });
+    const invoiceUrl = String(b.invoice_url || '').trim().slice(0, 500);
+    if (invoiceUrl && !/^https?:\/\//i.test(invoiceUrl)) {
+      return res.status(400).json({ error: 'Link da nota inválido — use um endereço https://…' });
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const totalCents = clean.reduce((sum, it) => sum + (it.totalCents || Math.round(it.quantity * (it.unitCostCents || 0))), 0);
+      const purchase = await client.query(
+        `INSERT INTO stock_purchases(supplier, invoice_key, invoice_url, total_cents, notes, month_key)
+         VALUES($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [String(b.supplier || '').trim().slice(0, 120),
+         String(b.invoice_key || '').trim().slice(0, 120), invoiceUrl, totalCents,
+         String(b.notes || '').trim().slice(0, 500), monthKeySaoPaulo()]);
+      for (const it of clean) {
+        const found = await client.query('SELECT * FROM ingredients WHERE id = $1 FOR UPDATE', [it.ingredientId]);
+        if (!found.rows.length) throw Object.assign(new Error('Insumo da compra não encontrado.'), { status: 400 });
+        const ingredient = found.rows[0];
+        const lineTotal = it.totalCents || Math.round(it.quantity * (it.unitCostCents || 0));
+        const unitCost = it.unitCostCents !== null ? it.unitCostCents
+          : (it.quantity > 0 ? lineTotal / it.quantity : Number(ingredient.cost_cents_per_unit) || 0);
+        const before = ingredient.current_stock === null || ingredient.current_stock === undefined
+          ? null : Number(ingredient.current_stock);
+        const after = (before === null ? 0 : before) + it.quantity;
+        let newCost = Number(ingredient.cost_cents_per_unit) || 0;
+        if (unitCost > 0) {
+          newCost = before !== null && before > 0 && newCost > 0
+            ? ((before * newCost) + (it.quantity * unitCost)) / (before + it.quantity)
+            : unitCost;
+        }
+        await client.query(
+          `UPDATE ingredients SET current_stock=$2, cost_cents_per_unit=$3,
+             supplier=CASE WHEN $4 <> '' THEN $4 ELSE supplier END,
+             active=TRUE, updated_at=CURRENT_TIMESTAMP WHERE id=$1`,
+          [it.ingredientId, after, newCost, String(b.supplier || '').trim().slice(0, 120)]);
+        await client.query(
+          `INSERT INTO stock_movements(ingredient_id, purchase_id, type, quantity_delta,
+             unit_cost_cents, total_cost_cents, note, month_key)
+           VALUES($1,$2,'purchase',$3,$4,$5,$6,$7)`,
+          [it.ingredientId, purchase.rows[0].id, it.quantity, unitCost, lineTotal,
+           String(b.invoice_key || '').trim()
+             ? `Compra registrada com chave/link da nota: ${String(b.invoice_key).trim().slice(0, 80)}`
+             : 'Entrada de compra lançada pelo dono',
+           monthKeySaoPaulo()]);
+      }
+      await client.query('COMMIT');
+      res.json({ ok: true, purchase: purchase.rows[0] });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally { client.release(); }
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message || 'Não foi possível registrar a compra.' });
+  }
+});
+
+app.post('/api/admin/stock-movements', requireAdmin, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const ingredientId = Number(b.ingredient_id);
+    const type = String(b.type || '');
+    if (!ingredientId || !['loss', 'adjustment'].includes(type)) {
+      return res.status(400).json({ error: 'Informe insumo e tipo (perda ou contagem).' });
+    }
+    const found = await pool.query('SELECT * FROM ingredients WHERE id = $1', [ingredientId]);
+    if (!found.rows.length) return res.status(404).json({ error: 'Insumo não encontrado.' });
+    const ingredient = found.rows[0];
+    const before = ingredient.current_stock === null || ingredient.current_stock === undefined
+      ? null : Number(ingredient.current_stock);
+    let delta;
+    let note = String(b.note || '').trim().slice(0, 500);
+    if (type === 'loss') {
+      const qty = Number(b.quantity);
+      if (!Number.isFinite(qty) || qty <= 0) return res.status(400).json({ error: 'Informe a quantidade perdida.' });
+      if (before === null) return res.status(400).json({ error: 'Lance o saldo inicial desse insumo antes de registrar perda.' });
+      delta = -qty;
+      note = note || 'Perda/quebra lançada pelo dono';
+    } else {
+      const counted = Number(b.counted_stock);
+      if (!Number.isFinite(counted) || counted < 0) return res.status(400).json({ error: 'Informe a quantidade contada.' });
+      delta = counted - (before === null ? 0 : before);
+      note = note || (before === null ? 'Saldo inicial por contagem' : 'Ajuste de contagem');
+      if (delta === 0 && before !== null) return res.json({ ok: true, unchanged: true });
+    }
+    const unitCost = Number(ingredient.cost_cents_per_unit) || 0;
+    const totalCost = type === 'loss'
+      ? Math.round(Math.abs(delta) * unitCost)
+      : Math.round(delta * unitCost);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `UPDATE ingredients SET current_stock = COALESCE(current_stock,0) + $2,
+           updated_at=CURRENT_TIMESTAMP WHERE id=$1`, [ingredientId, delta]);
+      const movement = await client.query(
+        `INSERT INTO stock_movements(ingredient_id, type, quantity_delta, unit_cost_cents,
+           total_cost_cents, note, month_key) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [ingredientId, before === null && type === 'adjustment' ? 'initial' : type,
+         delta, unitCost, totalCost, note, monthKeySaoPaulo()]);
+      await client.query('COMMIT');
+      res.json({ ok: true, movement: movement.rows[0] });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally { client.release(); }
+  } catch (e) {
+    res.status(500).json({ error: 'Não foi possível registrar a movimentação.' });
+  }
 });
 
 // ---------- exportação CSV (backup do dono, só admin) ----------
@@ -1679,6 +2132,7 @@ init().then(async () => {
   // Seed the menu + zones on first boot when the tables are empty
   // (needed both on Render first deploy and for the in-memory local DB).
   await require('./db/seed').seedIfEmpty();
+  await seedIngredientsOnce();
   // Migração única da regra sugerida de pontos: 5% -> 2%, só se ainda estiver
   // exatamente no padrão antigo e desativado. Regra escolhida pelo dono fica.
   const flag = await pool.query("SELECT value FROM settings WHERE key = 'points_rule_v2'");
