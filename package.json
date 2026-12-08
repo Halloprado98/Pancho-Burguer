@@ -18,7 +18,7 @@
     "seed": "node db/seed.js",
     "start": "node server.js",
     "test": "node test/smoke.js",
-    "test:rules": "node --test test/pancho-rules.test.js test/delivery-route.test.js"
+    "test:rules": "node --test test/pancho-rules.test.js test/delivery-route.test.js test/inventory.test.js"
   },
   "version": "1.0.0"
 }
