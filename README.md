@@ -47,6 +47,17 @@ WhatsApp (47) 98849-3651 — Ter a Dom, a partir das 18h.
   aba Clientes (busca, histórico, total gasto, ticket médio, edição, observações/promoção e senha temporária); edição de cardápio; editor de faixas de entrega com validação de
   continuidade (primeira faixa em 0 km, sem buraco nem sobreposição);
   ajustes (WhatsApp, chave Pix, ponto da loja).
+- **Estoque de insumos & gestão (aba separada no painel, só admin)** —
+  insumos com unidade, saldo, estoque mínimo, custo e fornecedor; ficha
+  técnica editável por produto (semente inicial a partir dos ingredientes
+  do cardápio); compra manual com chave/link da nota guardados (sem leitura
+  automática de QR de NFC-e nesta versão); perda/contagem; alertas e lista
+  de compras; movimentações e gestão por mês (compras, CMV estimado,
+  perdas), sem zerar. Começa desligado e sem saldo inventado: o dono lança
+  o saldo inicial (ou uma compra), confere as fichas e ativa. Com o controle
+  ligado, pedido aceito para preparo baixa os insumos uma única vez; Pix não
+  pago não baixa; cancelamento depois da baixa devolve uma única vez; pedido
+  manual em dinheiro/cartão baixa ao registrar.
 - **Visual** — humanizado: papel kraft, terracota e sálvia, títulos
   serifados, botões em formato de etiqueta; modo Claro/Escuro com a escolha
   salva no aparelho.
