@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const { pool, init } = require('./db/db');
 const { validNewPassword, pointsCashbackPercent, pointsRedemption, loginLockMinutes, verifyMercadoPagoSignature, pixPaymentMatchesOrder, receiptWidthMm, productAvailable, estimatedMinutes, requiredMinOrderCents, toCsv } = require('./lib/pancho-rules');
 const { matchDeliveryZone, routeDistanceKm } = require('./lib/delivery-route');
-const { INGREDIENT_SEED, recipeForProduct, monthKeySaoPaulo, coverageDays, suggestedPurchaseQty } = require('./lib/inventory');
+const { INGREDIENT_SEED, INGREDIENT_CATEGORIES, categoryForIngredient, normalizeIngredientCategory, recipeForProduct, monthKeySaoPaulo, coverageDays, suggestedPurchaseQty } = require('./lib/inventory');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -121,14 +121,29 @@ async function restoreStockForOrder(order) {
 // Baixa só quando o controle está ativado pelo dono E o insumo tem saldo
 // lançado (current_stock NOT NULL). Sem saldo inicial, nada baixa e nenhum
 // alerta falso aparece. A baixa é idempotente por pedido+insumo.
+async function ensureIngredientCategoriesOnce() {
+  const flag = await pool.query("SELECT value FROM settings WHERE key = 'ingredient_category_v1'");
+  if (flag.rows.length) return;
+  const { rows } = await pool.query('SELECT id, name, category FROM ingredients');
+  for (const row of rows) {
+    const category = normalizeIngredientCategory(
+      row.category && row.category !== 'outros' ? row.category : '', row.name);
+    if (category !== row.category) {
+      await pool.query('UPDATE ingredients SET category = $2 WHERE id = $1', [row.id, category]);
+    }
+  }
+  await pool.query("INSERT INTO settings(key, value) VALUES('ingredient_category_v1','true') ON CONFLICT(key) DO NOTHING");
+}
+
 async function seedIngredientsOnce() {
+  await ensureIngredientCategoriesOnce();
   const flag = await pool.query("SELECT value FROM settings WHERE key = 'ingredient_seed_v1'");
   if (flag.rows.length) return;
   for (const [name, unit, minStock] of INGREDIENT_SEED) {
     await pool.query(
-      `INSERT INTO ingredients(name, unit, current_stock, min_stock, cost_cents_per_unit, supplier, active)
-       VALUES($1,$2,NULL,$3,0,'',TRUE) ON CONFLICT (LOWER(name)) DO NOTHING`,
-      [name, unit, minStock]);
+      `INSERT INTO ingredients(name, unit, current_stock, min_stock, cost_cents_per_unit, supplier, category, active)
+       VALUES($1,$2,NULL,$3,0,'',$4,TRUE) ON CONFLICT (LOWER(name)) DO NOTHING`,
+      [name, unit, minStock, categoryForIngredient(name)]);
   }
   const [products, ingredients] = await Promise.all([
     pool.query('SELECT id, name, description, category FROM products'),
@@ -1777,8 +1792,8 @@ app.get('/api/admin/inventory', requireAdmin, async (req, res) => {
     const month = /^\d{4}-\d{2}$/.test(monthParam) ? monthParam : monthKeySaoPaulo();
     const [settings, ingredients, recipes, products, movements, purchases, consumption, monthRows] = await Promise.all([
       getSettings(),
-      pool.query('SELECT * FROM ingredients ORDER BY active DESC, name'),
-      pool.query(`SELECT pr.product_id, pr.ingredient_id, pr.quantity, i.name AS ingredient_name, i.unit, i.cost_cents_per_unit
+      pool.query('SELECT * FROM ingredients ORDER BY active DESC, category, name'),
+      pool.query(`SELECT pr.product_id, pr.ingredient_id, pr.quantity, i.name AS ingredient_name, i.unit, i.category AS ingredient_category, i.cost_cents_per_unit
                     FROM product_recipes pr JOIN ingredients i ON i.id = pr.ingredient_id
                    ORDER BY pr.product_id, i.name`),
       pool.query('SELECT id, name, category, price_cents, active FROM products ORDER BY category, name'),
@@ -1801,6 +1816,7 @@ app.get('/api/admin/inventory', requireAdmin, async (req, res) => {
       const alert = !!(i.active && tracking && (Number(i.current_stock) <= Number(i.min_stock || 0) || (coverage !== null && coverage <= 2)));
       return {
         ...i,
+        category: normalizeIngredientCategory(i.category, i.name),
         current_stock: tracking ? Number(i.current_stock) : null,
         min_stock: Number(i.min_stock || 0),
         cost_cents_per_unit: Number(i.cost_cents_per_unit || 0),
@@ -1815,7 +1831,7 @@ app.get('/api/admin/inventory', requireAdmin, async (req, res) => {
     for (const r of recipes.rows) {
       if (!recipesByProduct.has(r.product_id)) recipesByProduct.set(r.product_id, []);
       recipesByProduct.get(r.product_id).push({
-        ingredient_id: r.ingredient_id, ingredient_name: r.ingredient_name,
+        ingredient_id: r.ingredient_id, ingredient_name: r.ingredient_name, ingredient_category: normalizeIngredientCategory(r.ingredient_category, r.ingredient_name),
         unit: r.unit, quantity: Number(r.quantity),
         cost_cents: Math.round(Number(r.quantity) * Number(r.cost_cents_per_unit || 0)),
       });
@@ -1841,6 +1857,7 @@ app.get('/api/admin/inventory', requireAdmin, async (req, res) => {
     const months = [...new Set([month, ...monthRows.rows.map((r) => r.month_key)])].sort().reverse();
     res.json({
       enabled: String(settings.ingredient_stock_enabled) === 'true',
+      categories: INGREDIENT_CATEGORIES,
       month_key: month, months,
       ingredients: ingredientRows,
       alerts: ingredientRows.filter((i) => i.alert),
@@ -1873,6 +1890,7 @@ app.post('/api/admin/ingredients', requireAdmin, async (req, res) => {
     const minStock = Math.max(0, Number(b.min_stock) || 0);
     const cost = Math.max(0, Number(b.cost_cents_per_unit) || 0);
     const supplier = String(b.supplier || '').trim().slice(0, 120);
+    const category = normalizeIngredientCategory(b.category, name);
     const initial = numOrNull(b.initial_stock);
     if (initial !== null && (!Number.isFinite(initial) || initial < 0)) {
       return res.status(400).json({ error: 'Saldo inicial inválido.' });
@@ -1883,8 +1901,8 @@ app.post('/api/admin/ingredients', requireAdmin, async (req, res) => {
       const current = found.rows[0];
       const { rows } = await pool.query(
         `UPDATE ingredients SET name=$2, unit=$3, min_stock=$4, cost_cents_per_unit=$5,
-           supplier=$6, active=$7, updated_at=CURRENT_TIMESTAMP WHERE id=$1 RETURNING *`,
-        [b.id, name, unit, minStock, cost, supplier, b.active !== false]);
+           supplier=$6, category=$7, active=$8, updated_at=CURRENT_TIMESTAMP WHERE id=$1 RETURNING *`,
+        [b.id, name, unit, minStock, cost, supplier, category, b.active !== false]);
       let ingredient = rows[0];
       if (initial !== null && (current.current_stock === null || current.current_stock === undefined)) {
         const upd = await pool.query(
@@ -1899,9 +1917,9 @@ app.post('/api/admin/ingredients', requireAdmin, async (req, res) => {
       return res.json({ ok: true, ingredient });
     }
     const { rows } = await pool.query(
-      `INSERT INTO ingredients(name, unit, current_stock, min_stock, cost_cents_per_unit, supplier, active)
-       VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [name, unit, initial, minStock, cost, supplier, b.active !== false]);
+      `INSERT INTO ingredients(name, unit, current_stock, min_stock, cost_cents_per_unit, supplier, category, active)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [name, unit, initial, minStock, cost, supplier, category, b.active !== false]);
     if (initial !== null) {
       await pool.query(
         `INSERT INTO stock_movements(ingredient_id, type, quantity_delta, unit_cost_cents,
