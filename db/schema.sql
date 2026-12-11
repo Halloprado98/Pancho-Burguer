@@ -165,10 +165,13 @@ CREATE TABLE IF NOT EXISTS ingredients (
   min_stock NUMERIC NOT NULL DEFAULT 0,
   cost_cents_per_unit NUMERIC NOT NULL DEFAULT 0,
   supplier TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'outros',
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE ingredients ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'outros';
+CREATE INDEX IF NOT EXISTS idx_ingredients_category ON ingredients(category, active, name);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ingredients_name_lower ON ingredients (LOWER(name));
 CREATE TABLE IF NOT EXISTS product_recipes (
   product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
