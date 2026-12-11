@@ -506,10 +506,11 @@ $('cCreate').onclick = async () => {
 
 // ---- estoque de insumos & gestão ----
 let invData = null, invMonth = '', invDirty = false, recipeDraft = [], recipeProductId = null;
+let invCategory = 'todas', invStatus = 'todos', invSearch = '';
 const escInv = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtQty = (v) => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 document.querySelectorAll('#tab-inventory input, #tab-inventory select, #tab-inventory textarea')
-  .forEach((el) => el.addEventListener('input', () => { invDirty = true; }));
+  .forEach((el) => el.addEventListener('input', () => { if (!el.classList.contains('inv-filter')) invDirty = true; }));
 
 async function loadInventory(force) {
   if (invDirty && !force) return;
@@ -517,9 +518,118 @@ async function loadInventory(force) {
   invMonth = invData.month_key;
   renderInventory();
 }
-function ingredientOptions(selected) {
-  return (invData ? invData.ingredients : []).filter((i) => i.active)
-    .map((i) => `<option value="${i.id}" ${Number(selected) === i.id ? 'selected' : ''}>${escInv(i.name)} (${escInv(i.unit)})</option>`).join('');
+const normInv = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function invCategories() { return (invData && invData.categories) || []; }
+function invCategoryMeta(id) { return invCategories().find((c) => c.id === id) || { id: 'outros', label: 'Outros', icon: '🧺', color: '#6b7c5e' }; }
+function ingredientStatus(i) {
+  if (!i.active) return { id: 'inativos', label: 'Inativo', cls: 'off' };
+  if (!i.tracking) return { id: 'sem-saldo', label: 'Sem saldo', cls: 'empty' };
+  if (i.alert) return { id: 'minimo', label: 'No mínimo', cls: 'warn' };
+  return { id: 'ok', label: 'OK', cls: 'ok' };
+}
+function ingredientOptions(selected, category = 'todas', search = '') {
+  const q = normInv(search);
+  const list = (invData ? invData.ingredients : []).filter((i) => i.active)
+    .filter((i) => category === 'todas' || i.category === category)
+    .filter((i) => !q || normInv(`${i.name} ${invCategoryMeta(i.category).label}`).includes(q));
+  if (!list.length) return '<option value="">Nenhum insumo nesse filtro</option>';
+  return invCategories().map((cat) => {
+    const items = list.filter((i) => i.category === cat.id);
+    if (!items.length) return '';
+    return `<optgroup label="${escInv(cat.icon)} ${escInv(cat.label)}">${items.map((i) =>
+      `<option value="${i.id}" ${Number(selected) === i.id ? 'selected' : ''}>${escInv(i.name)} (${escInv(i.unit)})</option>`).join('')}</optgroup>`;
+  }).join('');
+}
+function fillCategorySelect(id, includeAuto) {
+  const el = $(id); if (!el) return;
+  const current = el.value;
+  el.innerHTML = (includeAuto ? '<option value="">Automática pelo nome</option>' : '<option value="todas">Todas as categorias</option>')
+    + invCategories().map((c) => `<option value="${c.id}">${escInv(c.icon)} ${escInv(c.label)}</option>`).join('');
+  el.value = [...el.options].some((o) => o.value === current) ? current : (includeAuto ? '' : 'todas');
+}
+function renderIngredientBrowser() {
+  if (!invData) return;
+  const all = invData.ingredients || [];
+  const statuses = [
+    ['todos', 'Todos'], ['minimo', 'No mínimo'], ['sem-saldo', 'Sem saldo'], ['ativos', 'Ativos'],
+  ];
+  $('ingStatusChips').innerHTML = statuses.map(([id, label]) => {
+    const count = id === 'todos' ? all.length
+      : id === 'ativos' ? all.filter((i) => i.active).length
+      : all.filter((i) => ingredientStatus(i).id === id).length;
+    return `<button type="button" class="inv-chip ${invStatus === id ? 'active' : ''}" onclick="setInvStatus('${id}')">${label}<span class="count">${count}</span></button>`;
+  }).join('');
+  const catChip = (id, label, icon) => {
+    const items = id === 'todas' ? all : all.filter((i) => i.category === id);
+    const alerts = items.filter((i) => i.alert).length;
+    return `<button type="button" class="inv-chip ${invCategory === id ? 'active' : ''}" onclick="setInvCategory('${id}')">${icon} ${escInv(label)}<span class="count">${items.length}</span>${alerts ? `<span class="alert-dot">${alerts} alerta${alerts > 1 ? 's' : ''}</span>` : ''}</button>`;
+  };
+  $('ingCategoryChips').innerHTML = catChip('todas', 'Todas', '✦')
+    + invCategories().map((c) => catChip(c.id, c.label, c.icon)).join('');
+  const q = normInv(invSearch);
+  const visible = all
+    .filter((i) => invCategory === 'todas' || i.category === invCategory)
+    .filter((i) => invStatus === 'todos' || (invStatus === 'ativos' ? i.active : ingredientStatus(i).id === invStatus))
+    .filter((i) => !q || normInv(`${i.name} ${i.supplier || ''} ${invCategoryMeta(i.category).label}`).includes(q));
+  if (!visible.length) {
+    $('ingredientList').innerHTML = '<div class="inv-empty">Nenhum insumo nesse filtro. Limpe a busca ou toque em outra categoria.</div>';
+    return;
+  }
+  $('ingredientList').innerHTML = invCategories().map((cat) => {
+    const items = visible.filter((i) => i.category === cat.id);
+    if (!items.length) return '';
+    const alerts = items.filter((i) => i.alert).length;
+    const noStock = items.filter((i) => !i.tracking && i.active).length;
+    return `<section class="inv-group">
+      <div class="inv-group-head"><div class="inv-group-icon">${escInv(cat.icon)}</div>
+        <div><h4>${escInv(cat.label)}</h4><p>${items.length} insumo(s)${alerts ? ` · ${alerts} no mínimo` : ''}${noStock ? ` · ${noStock} sem saldo` : ''}</p></div></div>
+      <div class="inv-cards">${items.map((i) => {
+        const st = ingredientStatus(i);
+        const pct = i.tracking && Number(i.min_stock) > 0
+          ? Math.max(0, Math.min(100, (Number(i.current_stock) / (Number(i.min_stock) * 2)) * 100)) : null;
+        return `<article class="inv-card ${i.active ? '' : 'inactive'}" style="--cat:${escInv(cat.color)}">
+          <div class="inv-card-top"><h5>${escInv(i.name)}</h5><span class="inv-status ${st.cls}">${st.label}</span></div>
+          ${i.tracking
+            ? `<div class="inv-balance">${fmtQty(i.current_stock)} <small>${escInv(i.unit)}</small></div>`
+            : '<div class="inv-balance no-stock">Sem saldo lançado</div>'}
+          ${pct !== null ? `<div class="inv-bar ${st.cls}"><span style="width:${pct}%"></span></div>` : ''}
+          <div class="inv-meta">Mínimo ${fmtQty(i.min_stock)} ${escInv(i.unit)} · custo ${BRL(Math.round(i.cost_cents_per_unit))}/${escInv(i.unit)}${i.supplier ? `<br>Fornecedor: ${escInv(i.supplier)}` : ''}${i.coverage_days !== null ? `<br>Cobertura ≈ ${fmtQty(i.coverage_days)} dia(s)` : ''}${i.alert ? `<br><b>Comprar ≈ ${fmtQty(i.suggested_qty)} ${escInv(i.unit)}</b>` : ''}</div>
+          <div class="inv-actions">
+            <button class="ghost small" type="button" onclick="editIngredient(${i.id})">Editar</button>
+            <button class="ghost small" type="button" onclick="quickPurchaseIngredient(${i.id})">Compra</button>
+            <button class="ghost small" type="button" onclick="quickLossIngredient(${i.id})">Perda</button>
+          </div></article>`;
+      }).join('')}</div></section>`;
+  }).join('');
+}
+window.setInvCategory = (id) => { invCategory = id; renderIngredientBrowser(); };
+window.setInvStatus = (id) => { invStatus = id; renderIngredientBrowser(); };
+window.quickPurchaseIngredient = (id) => {
+  const i = invData.ingredients.find((x) => x.id === id); if (!i) return;
+  $('purCategory').value = i.category; $('purSearch').value = '';
+  refreshPurchaseOptions();
+  let row = [...document.querySelectorAll('.pur-item')].find((r) => !r.querySelector('.pur-qty').value);
+  if (!row) { addPurchaseItemRow(); row = document.querySelector('.pur-item:last-child'); }
+  row.querySelector('.pur-ing').value = String(id);
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  row.querySelector('.pur-qty').focus();
+};
+window.quickLossIngredient = (id) => {
+  $('movIngredient').value = String(id); $('movType').value = 'loss';
+  $('movIngredient').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  $('movQty').focus();
+};
+function refreshPurchaseOptions() {
+  document.querySelectorAll('.pur-item .pur-ing').forEach((sel) => {
+    const current = sel.value;
+    sel.innerHTML = ingredientOptions(current, $('purCategory').value, $('purSearch').value);
+    if ([...sel.options].some((o) => o.value === current)) sel.value = current;
+  });
+}
+function refreshRecipeOptions() {
+  const current = $('recipeIngredient').value;
+  $('recipeIngredient').innerHTML = ingredientOptions(current, $('recipeCategory').value, $('recipeSearch').value);
+  if ([...$('recipeIngredient').options].some((o) => o.value === current)) $('recipeIngredient').value = current;
 }
 function renderInventory() {
   if (!invData) return;
@@ -532,17 +642,14 @@ function renderInventory() {
     <div class="stat">Perdas no mês<b>${BRL(f.losses_cents)}</b></div>
     <div class="stat">Ajustes/saldo inicial<b>${BRL(f.adjustments_cents)}</b></div>`;
   $('invAlerts').innerHTML = invData.alerts.length
-    ? invData.alerts.map((i) => `<div class="line"><span><b>${escInv(i.name)}</b> — saldo ${fmtQty(i.current_stock)} ${escInv(i.unit)} · mínimo ${fmtQty(i.min_stock)} ${escInv(i.unit)}${i.coverage_days !== null ? ` · cobertura ≈ ${fmtQty(i.coverage_days)} dia(s)` : ''}</span><span>comprar ≈ ${fmtQty(i.suggested_qty)} ${escInv(i.unit)}</span></div>`).join('')
+    ? `<div class="inv-cards">${invData.alerts.map((i) => { const cat = invCategoryMeta(i.category); return `<article class="inv-card" style="--cat:${escInv(cat.color)}"><div class="inv-card-top"><h5>${escInv(cat.icon)} ${escInv(i.name)}</h5><span class="inv-status warn">Comprar</span></div><div class="inv-balance">${fmtQty(i.current_stock)} <small>${escInv(i.unit)}</small></div><div class="inv-meta">${escInv(cat.label)} · mínimo ${fmtQty(i.min_stock)} ${escInv(i.unit)}${i.coverage_days !== null ? `<br>Cobertura ≈ ${fmtQty(i.coverage_days)} dia(s)` : ''}<br><b>Comprar ≈ ${fmtQty(i.suggested_qty)} ${escInv(i.unit)}</b></div><div class="inv-actions"><button class="ghost small" type="button" onclick="quickPurchaseIngredient(${i.id})">Lançar compra</button></div></article>`; }).join('')}</div>`
     : '<p class="note">Nenhum alerta. Insumo sem saldo lançado não gera alerta.</p>';
-  $('ingredientList').innerHTML = invData.ingredients.map((i) => `
-    <div class="line"><span><b>${escInv(i.name)}</b>${i.active ? '' : ' (inativo)'}<br>
-      <span class="note">${i.tracking ? `saldo ${fmtQty(i.current_stock)} ${escInv(i.unit)}` : 'sem saldo lançado — não baixa nem alerta'} · mínimo ${fmtQty(i.min_stock)} ${escInv(i.unit)} · custo ${BRL(Math.round(i.cost_cents_per_unit))}/${escInv(i.unit)}${i.supplier ? ' · ' + escInv(i.supplier) : ''}${i.coverage_days !== null ? ` · cobertura ≈ ${fmtQty(i.coverage_days)} dia(s)` : ''}</span></span>
-      <span>${i.alert ? '<span class="badge">Comprar</span> ' : ''}<button class="ghost small" type="button" onclick="editIngredient(${i.id})">Editar</button></span></div>`).join('')
-    || '<p class="note">Nenhum insumo cadastrado.</p>';
+  fillCategorySelect('ingCategory', true); fillCategorySelect('purCategory'); fillCategorySelect('recipeCategory');
+  renderIngredientBrowser();
   const currentMov = $('movIngredient').value;
   $('movIngredient').innerHTML = ingredientOptions(currentMov);
   const currentRecipeIng = $('recipeIngredient').value;
-  $('recipeIngredient').innerHTML = ingredientOptions(currentRecipeIng);
+  $('recipeIngredient').innerHTML = ingredientOptions(currentRecipeIng, $('recipeCategory').value, $('recipeSearch').value);
   const currentProduct = recipeProductId || $('recipeProduct').value;
   $('recipeProduct').innerHTML = invData.products
     .map((p) => `<option value="${p.id}" ${Number(currentProduct) === p.id ? 'selected' : ''}>${escInv(p.category)} — ${escInv(p.name)} (${BRL(p.price_cents)})</option>`).join('');
@@ -563,16 +670,17 @@ function renderInventory() {
 window.editIngredient = (id) => {
   const i = invData.ingredients.find((x) => x.id === id);
   if (!i) return;
-  $('ingId').value = i.id; $('ingName').value = i.name; $('ingUnit').value = i.unit;
+  $('ingId').value = i.id; $('ingName').value = i.name; $('ingUnit').value = i.unit; $('ingCategory').value = i.category || '';
   $('ingInitial').value = ''; $('ingInitial').disabled = i.tracking;
   $('ingMin').value = i.min_stock; $('ingCost').value = (i.cost_cents_per_unit / 100).toFixed(4);
   $('ingSupplier').value = i.supplier || ''; $('ingActive').checked = !!i.active;
   $('ingFormTitle').textContent = 'Editar insumo: ' + i.name;
   invDirty = true;
+  $('ingFormTitle').scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('ingName').focus();
 };
 function clearIngredientForm() {
-  $('ingId').value = ''; $('ingName').value = ''; $('ingUnit').value = 'un';
+  $('ingId').value = ''; $('ingName').value = ''; $('ingUnit').value = 'un'; $('ingCategory').value = '';
   $('ingInitial').value = ''; $('ingInitial').disabled = false;
   $('ingMin').value = 0; $('ingCost').value = ''; $('ingSupplier').value = '';
   $('ingActive').checked = true; $('ingFormTitle').textContent = 'Adicionar / editar insumo';
@@ -582,7 +690,7 @@ $('ingSave').onclick = async () => {
   try {
     await api('/api/admin/ingredients', { method: 'POST', body: JSON.stringify({
       id: $('ingId').value ? Number($('ingId').value) : null,
-      name: $('ingName').value, unit: $('ingUnit').value,
+      name: $('ingName').value, unit: $('ingUnit').value, category: $('ingCategory').value || null,
       initial_stock: $('ingInitial').value === '' ? null : Number($('ingInitial').value),
       min_stock: Number($('ingMin').value || 0),
       cost_cents_per_unit: Number($('ingCost').value || 0) * 100,
@@ -608,7 +716,7 @@ $('invMonth').onchange = async () => { invMonth = $('invMonth').value; invDirty 
 function addPurchaseItemRow() {
   const row = document.createElement('div');
   row.className = 'two pur-item';
-  row.innerHTML = `<div><label>Insumo comprado</label><select class="pur-ing">${ingredientOptions()}</select>
+  row.innerHTML = `<div><label>Insumo comprado</label><select class="pur-ing">${ingredientOptions('', $('purCategory') ? $('purCategory').value : 'todas', $('purSearch') ? $('purSearch').value : '')}</select>
       <label>Quantidade que entrou</label><input class="pur-qty" type="number" step="0.001" min="0"></div>
     <div><label>Valor total desse item (R$)</label><input class="pur-total" type="number" step="0.01" min="0">
       <p style="margin-top:12px"><button type="button" class="ghost small pur-remove">Remover item</button></p></div>`;
@@ -656,7 +764,7 @@ function renderRecipeDraft() {
       : `Custo estimado da ficha salva: ${BRL(product.recipe_cost_cents)} · margem ${BRL(product.margin_cents)} (${fmtQty(product.margin_percent)}%) sobre ${BRL(product.price_cents)}.`)
     : '';
   $('recipeLines').innerHTML = recipeDraft.length
-    ? recipeDraft.map((l, idx) => `<div class="line"><span>${escInv(l.ingredient_name)} — ${fmtQty(l.quantity)} ${escInv(l.unit)}</span><button class="ghost small" type="button" onclick="removeRecipeLine(${idx})">Remover</button></div>`).join('')
+    ? recipeDraft.map((l, idx) => `<div class="line"><span>${escInv(invCategoryMeta(l.ingredient_category).icon)} <b>${escInv(l.ingredient_name)}</b> <span class="note">${escInv(invCategoryMeta(l.ingredient_category).label)}</span> — ${fmtQty(l.quantity)} ${escInv(l.unit)}</span><button class="ghost small" type="button" onclick="removeRecipeLine(${idx})">Remover</button></div>`).join('')
     : '<p class="note">Ficha vazia: esse produto não baixa insumo.</p>';
 }
 window.removeRecipeLine = (idx) => { recipeDraft.splice(idx, 1); invDirty = true; renderRecipeDraft(); };
@@ -674,7 +782,7 @@ $('recipeAdd').onclick = () => {
   if (!ingredient || !(quantity > 0)) { $('recipeMsg').textContent = 'Escolha o insumo e a quantidade.'; return; }
   const existing = recipeDraft.find((l) => l.ingredient_id === ingredientId);
   if (existing) existing.quantity = quantity;
-  else recipeDraft.push({ ingredient_id: ingredientId, ingredient_name: ingredient.name, unit: ingredient.unit, quantity });
+  else recipeDraft.push({ ingredient_id: ingredientId, ingredient_name: ingredient.name, ingredient_category: ingredient.category, unit: ingredient.unit, quantity });
   $('recipeQty').value = ''; invDirty = true;
   $('recipeMsg').textContent = '';
   renderRecipeDraft();
@@ -689,3 +797,10 @@ $('recipeSave').onclick = async () => {
     await loadInventory(true);
   } catch (e) { $('recipeMsg').textContent = e.message; }
 };
+
+$('ingSearch').addEventListener('input', () => { invSearch = $('ingSearch').value; renderIngredientBrowser(); });
+$('ingNewTop').onclick = () => { clearIngredientForm(); $('ingFormTitle').scrollIntoView({ behavior: 'smooth' }); $('ingName').focus(); };
+$('purCategory').addEventListener('change', refreshPurchaseOptions);
+$('purSearch').addEventListener('input', refreshPurchaseOptions);
+$('recipeCategory').addEventListener('change', refreshRecipeOptions);
+$('recipeSearch').addEventListener('input', refreshRecipeOptions);
