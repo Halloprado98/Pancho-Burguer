@@ -129,11 +129,25 @@
       <h3>Alertas e lista de compras sugerida</h3>
       <div id="invAlerts"></div>
 
+      <div class="inv-browser">
+        <div class="inv-browser-head">
+          <div><h3>Insumos por categoria</h3><p class="note">Toque numa categoria para ver só ela. Busque pelo nome ou filtre quem está no mínimo.</p></div>
+          <button id="ingNewTop" type="button" class="ghost">+ Novo insumo</button>
+        </div>
+        <div class="inv-tools">
+          <input id="ingSearch" class="inv-filter" type="search" placeholder="Buscar insumo… ex.: hambúrguer, pão, queijo">
+          <div id="ingStatusChips" class="inv-chips" aria-label="Filtrar por situação"></div>
+        </div>
+        <div id="ingCategoryChips" class="inv-chips inv-category-chips" aria-label="Categorias de insumos"></div>
+        <div id="ingredientList" class="inv-groups"></div>
+      </div>
+
       <h3 id="ingFormTitle">Adicionar / editar insumo</h3>
       <input type="hidden" id="ingId">
       <div class="two">
         <div>
           <label>Nome</label><input id="ingName" placeholder="Ex.: Pão brioche">
+          <label>Categoria</label><select id="ingCategory"><option value="">Automática pelo nome</option></select>
           <label>Unidade</label><input id="ingUnit" placeholder="un, g, kg, ml, fatia…" value="un">
           <label>Saldo inicial (só na primeira vez; vazio = ainda sem controle)</label>
           <input id="ingInitial" type="number" step="0.001" min="0" placeholder="Ex.: 60">
@@ -147,7 +161,6 @@
       </div>
       <p style="margin-top:12px"><button id="ingSave" type="button">Salvar insumo</button>
       <button id="ingCancel" type="button" class="ghost">Cancelar / Novo insumo</button></p>
-      <div id="ingredientList" style="margin-top:16px"></div>
 
       <h3>Registrar compra / nota</h3>
       <p class="note">Lance a compra e, se tiver, guarde a chave ou o link da nota fiscal. Esta versão <b>não lê o QR Code da NFC-e automaticamente</b>: os itens são conferidos e lançados aqui, e a entrada soma no estoque.</p>
@@ -160,6 +173,10 @@
           <label>Link da nota (opcional)</label><input id="purInvoiceUrl" placeholder="https://…">
           <label>Observações</label><input id="purNotes" placeholder="Ex.: compra da manhã">
         </div>
+      </div>
+      <div class="inv-picker-tools">
+        <div><label>Filtrar compra por categoria</label><select id="purCategory" class="inv-filter"><option value="todas">Todas as categorias</option></select></div>
+        <div><label>Buscar insumo da compra</label><input id="purSearch" class="inv-filter" type="search" placeholder="Ex.: proteína, pão, bebida…"></div>
       </div>
       <div id="purItems"></div>
       <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
@@ -189,6 +206,10 @@
       <label>Produto</label><select id="recipeProduct"></select>
       <div id="recipeCost" class="note" style="margin:8px 0"></div>
       <div id="recipeLines"></div>
+      <div class="inv-picker-tools">
+        <div><label>Filtrar ficha por categoria</label><select id="recipeCategory" class="inv-filter"><option value="todas">Todas as categorias</option></select></div>
+        <div><label>Buscar insumo da ficha</label><input id="recipeSearch" class="inv-filter" type="search" placeholder="Ex.: hambúrguer, alface…"></div>
+      </div>
       <div class="two">
         <div><label>Adicionar insumo</label><select id="recipeIngredient"></select></div>
         <div><label>Quantidade por unidade vendida</label><input id="recipeQty" type="number" step="0.001" min="0" placeholder="Ex.: 1 ou 30"></div>
