@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pancho Artesanal Burguer — Guaramirim</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="wrap topbar">
+  <button class="ghost small" id="sideMenuBtn" type="button" aria-label="Abrir menu" aria-expanded="false">☰ Menu</button>
+  <div class="brand">Pancho Artesanal Burguer<small>feito à mão, com carinho — Guaramirim/SC</small></div>
+  <div class="spacer"></div>
+  <button class="ghost small" id="themeBtn" type="button">Claro | Escuro</button>
+  <button class="ghost small" id="accountBtn" type="button">Entrar</button>
+  <button id="cartBtn" type="button">Sacola (<span id="cartCount">0</span>)</button>
+</div></header>
+
+<div id="sideOverlay" class="side-overlay hidden"></div>
+<aside class="side-drawer" id="sideDrawer" aria-label="Menu da loja" aria-hidden="true">
+  <div class="side-head">
+    <div class="brand">Pancho Artesanal Burguer<small>Guaramirim/SC</small></div>
+    <button class="ghost small close-x" id="closeSide" type="button" aria-label="Fechar menu">✕</button>
+  </div>
+  <p id="openStatus" class="open-status"></p>
+  <nav class="side-nav">
+    <button type="button" data-side="home">Home</button>
+    <button type="button" data-side="menu">Cardápio</button>
+    <button type="button" data-side="cart">Carrinho / Sacola</button>
+    <button type="button" data-side="location">Localização</button>
+    <a id="sideCall" href="tel:+5547988493651">Ligar</a>
+    <a id="sideWhats" href="https://wa.me/5547988493651" target="_blank" rel="noopener">WhatsApp</a>
+    <button type="button" data-side="orders">Meus pedidos</button>
+    <button type="button" data-side="account">Minha conta</button>
+    <button type="button" data-side="points">Programa de pontos</button>
+  </nav>
+  <div class="side-info">
+    <h3>Endereço</h3><p id="sideAddress"></p>
+    <h3>Funcionamento</h3><p id="sideHours"></p>
+    <h3>Formas de pagamento</h3>
+    <p>Dinheiro, Pix, cartão de débito e cartão de crédito na maquininha (na entrega ou retirada).</p>
+  </div>
+</aside>
+
+<main class="wrap" id="top">
+  <section id="orderConfirmation" class="order-confirmation hidden" role="status" aria-live="polite">
+    <div class="order-confirmation-text">
+      <strong id="orderConfirmationTitle"></strong>
+      <p id="orderConfirmationText" class="note"></p>
+    </div>
+    <div id="pixPaymentBox" class="pix-payment hidden">
+      <img id="pixQrImg" alt="QR Code do Pix" class="hidden">
+      <label>Pix copia e cola</label>
+      <textarea id="pixCopyCode" rows="3" readonly></textarea>
+      <p><button id="pixCopyBtn" type="button" class="ghost small">Copiar código Pix</button>
+      <a id="pixTicketLink" class="btn ghost small hidden" href="#" target="_blank" rel="noopener">Abrir pagamento</a></p>
+      <p id="pixStatusText" class="note"></p>
+    </div>
+    <a id="orderWhatsApp" class="btn" href="https://wa.me/5547988493651" target="_blank" rel="noopener">Confirmar no WhatsApp</a>
+    <button id="closeOrderConfirmation" class="ghost small close-x" type="button" aria-label="Fechar confirmação do pedido">✕</button>
+  </section>
+  <section class="hero">
+    <img class="hero-img" src="https://images.unsplash.com/photo-1550547660-d9450f859349?w=1600&q=80&auto=format&fit=crop" alt="Lanche artesanal da Pancho" loading="eager" onerror="this.style.display='none'">
+    <div class="hero-text">
+      <h1>Um lanche de verdade, feito na hora.</h1>
+      <p class="hand">pão brioche, hambúrguer gourmet e maionese da casa — do nosso fogão pra sua mesa.</p>
+      <p id="shopInfo" class="note"></p>
+    </div>
+  </section>
+
+  <div class="search"><input id="search" type="search" placeholder="Buscar no cardápio… (ex.: bacon, açaí, coca)"></div>
+  <nav class="cats" id="cats"></nav>
+  <section id="menu" aria-live="polite">
+    <p class="loading-note">Carregando cardápio…</p>
+    <div class="grid skeleton-grid" aria-hidden="true">
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+      <div class="card skeleton"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div><div class="sk-line"></div></div>
+    </div>
+  </section>
+  <p class="note photo-note">Fotos ilustrativas — as fotos reais dos lanches da Pancho chegam em breve.</p>
+</main>
+
+<aside class="drawer" id="drawer" aria-label="Sacola e checkout">
+  <div class="drawer-head"><h2>Sua sacola</h2><button class="ghost small close-x" id="closeDrawer" type="button" aria-label="Fechar sacola">✕</button></div>
+  <div id="cartItems"></div>
+  <section id="turbineBox" class="turbine hidden">
+    <h3>Turbine seu pedido</h3>
+    <div id="turbineList" class="turbine-list"></div>
+  </section>
+  <section id="pointsBox" class="auth-card hidden">
+    <h3>Programa de pontos</h3>
+    <p id="pointsInfo" class="note"></p>
+    <label class="radio"><input type="checkbox" id="usePoints"> Usar meus pontos neste pedido</label>
+  </section>
+  <div class="summary">
+    <div class="line"><span>Subtotal</span><span id="cartSubtotal">R$ 0,00</span></div>
+    <div class="line hidden" id="discountLine"><span>Desconto de pontos</span><span id="cartDiscount">—</span></div>
+    <div class="line"><span>Taxa de entrega</span><span id="cartFee">—</span></div>
+    <div class="line"><span>Tempo estimado</span><span id="cartEstimate">—</span></div>
+    <p id="minOrderInfo" class="note"></p>
+    <div class="line total-line"><span>Total</span><span id="cartTotal">R$ 0,00</span></div>
+  </div>
+
+  <h3>Entrega ou retirada?</h3>
+  <label class="radio"><input type="radio" name="dtype" value="delivery" checked> Entrega</label>
+  <label class="radio"><input type="radio" name="dtype" value="pickup"> Retirada no balcão</label>
+  <div id="deliveryBox">
+    <button class="ghost small" id="geoBtn" type="button">Usar minha localização</button>
+    <span id="feeInfo" class="note"></span>
+    <label>Endereço de entrega</label>
+    <input id="fStreet" placeholder="Rua">
+    <input id="fNumber" placeholder="Número" style="margin-top:6px">
+    <input id="fNeighbourhood" placeholder="Bairro" style="margin-top:6px">
+    <input id="fCity" placeholder="Cidade" value="Guaramirim" style="margin-top:6px">
+  </div>
+
+  <h3>Seus dados</h3>
+  <div id="guestLogged" class="hidden">
+    <p>Pedido como <b id="guestName"></b> (<span id="guestPhone"></span>).</p>
+    <p><button id="guestSwitch" type="button" class="ghost small">Trocar de conta</button></p>
+  </div>
+  <div id="guestForm">
+    <label>Nome</label><input id="fName" autocomplete="name">
+    <label>Celular (WhatsApp)</label><input id="fPhone" placeholder="(47) 9 8849-3651" autocomplete="tel">
+    <label>E-mail</label><input id="fEmail" type="email" placeholder="voce@email.com" autocomplete="email">
+    <label>Senha</label><input id="fPass" type="password" placeholder="Sua senha (conta nova: mín. 8 caracteres)" autocomplete="current-password">
+    <p class="note">Se já tem conta, digite sua senha — entramos com ela. Se é a primeira vez, criamos sua conta com esses dados e o endereço fica salvo.</p>
+    <p><button id="guestLoginLink" type="button" class="ghost small">Já tenho conta — Entrar</button></p>
+  </div>
+
+  <h3>Pagamento</h3>
+  <label class="radio"><input type="radio" name="pay" value="pix" checked> Pix <span id="pixInfo" class="note"></span></label>
+  <div id="pixEmailBox" class="hidden">
+    <label>E-mail para a cobrança Pix</label>
+    <input id="pixEmail" type="email" placeholder="voce@email.com" autocomplete="email">
+    <p class="note">O QR Code aparece aqui no site e a confirmação é automática.</p>
+  </div>
+  <label class="radio"><input type="radio" name="pay" value="cash"> Dinheiro (com troco)</label>
+  <div id="cashBox" class="hidden">
+    <label>Você vai pagar com quanto?</label>
+    <input id="fCash" type="number" min="0" step="0.01" placeholder="Ex.: 200">
+    <p id="changeInfo" class="note"></p>
+  </div>
+  <label class="radio"><input type="radio" name="pay" value="card"> Cartão na maquininha (na entrega/retirada)</label>
+
+  <label>Observação do pedido</label>
+  <textarea id="fNotes" rows="2" placeholder="Ex.: sem cebola, ponto da carne…"></textarea>
+
+  <div class="drawer-foot">
+    <div class="line total-line"><span>Total do pedido</span><span id="cartTotalFoot">R$ 0,00</span></div>
+    <p><button id="placeOrder" type="button" style="width:100%">Finalizar pedido</button></p>
+    <p id="orderMsg" class="note"></p>
+  </div>
+</aside>
+
+<aside class="drawer" id="accountDrawer" aria-label="Minha conta">
+  <div class="drawer-head"><h2>Minha conta</h2><button class="ghost small close-x" id="closeAccount" type="button" aria-label="Fechar minha conta">✕</button></div>
+
+  <div id="authOut">
+    <div class="tabs">
+      <button type="button" id="tabLogin" class="active">Entrar</button>
+      <button type="button" id="tabRegister">Criar minha conta</button>
+    </div>
+    <div id="paneLogin">
+      <p><a id="googleBtn" class="btn google-btn" href="/auth/google">Entrar com Google</a></p>
+      <p id="googleNote" class="note"></p>
+      <p class="note" style="text-align:center">ou entre com e-mail/celular e senha</p>
+      <label>E-mail ou celular cadastrado</label><input id="aPhone" placeholder="voce@email.com ou (47) 9 8888-8888" autocomplete="username">
+      <label>Senha</label><input id="aPass" type="password" placeholder="Sua senha" autocomplete="current-password">
+      <p style="margin-top:12px"><button id="aLoginBtn" type="button" style="width:100%">Entrar</button></p>
+      <p><button id="forgotLink" type="button" class="ghost small">Esqueci minha senha</button></p>
+      <p id="aLoginMsg" class="note"></p>
+    </div>
+    <div id="paneForgot" class="hidden">
+      <h3>Esqueci minha senha</h3>
+      <p class="note">Informe o e-mail cadastrado. Você recebe automaticamente um link para criar uma nova senha, sem precisar falar com a loja.</p>
+      <label>E-mail cadastrado</label><input id="forgotEmail" type="email" placeholder="voce@email.com" autocomplete="email">
+      <p style="margin-top:12px"><button id="forgotBtn" type="button" style="width:100%">Enviar link de recuperação</button></p>
+      <p><button id="forgotBack" type="button" class="ghost small">Voltar para entrar</button></p>
+      <p id="forgotMsg" class="note"></p>
+    </div>
+    <div id="paneReset" class="hidden">
+      <h3>Criar nova senha</h3>
+      <p class="note">Digite a nova senha da sua conta.</p>
+      <label>Nova senha (mín. 8 caracteres)</label><input id="resetPass" type="password" autocomplete="new-password">
+      <label>Repita a nova senha</label><input id="resetPass2" type="password" autocomplete="new-password">
+      <p style="margin-top:12px"><button id="resetBtn" type="button" style="width:100%">Salvar nova senha</button></p>
+      <p id="resetMsg" class="note"></p>
+    </div>
+    <div id="paneRegister" class="hidden">
+      <label>Nome</label><input id="rName" autocomplete="name">
+      <label>E-mail</label><input id="rEmail" type="email" placeholder="voce@email.com" autocomplete="email">
+      <label>Celular (WhatsApp)</label><input id="rPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
+      <label>Senha (mín. 8 caracteres)</label><input id="rPass" type="password" autocomplete="new-password">
+      <label>Rua</label><input id="rStreet" autocomplete="street-address">
+      <label>Número</label><input id="rNumber">
+      <label>Bairro</label><input id="rNeighbourhood">
+      <label>Cidade</label><input id="rCity" value="Guaramirim">
+      <p style="margin-top:12px"><button id="aRegisterBtn" type="button" style="width:100%">Criar minha conta</button></p>
+      <p id="aRegisterMsg" class="note"></p>
+      <p class="note">Seus dados ficam salvos e já vêm preenchidos no próximo pedido.</p>
+    </div>
+  </div>
+
+  <div id="authIn" class="hidden">
+    <div id="changePassBox" class="auth-card hidden">
+      <h3>Crie uma nova senha</h3>
+      <p class="note">Você entrou com a senha temporária. Para continuar e fazer pedidos, crie agora uma senha sua.</p>
+      <label>Nova senha (mín. 8 caracteres)</label><input id="newPass" type="password" autocomplete="new-password">
+      <label>Repita a nova senha</label><input id="newPass2" type="password" autocomplete="new-password">
+      <p style="margin-top:12px"><button id="changePassBtn" type="button" style="width:100%">Trocar senha e continuar</button></p>
+      <p id="changePassMsg" class="note"></p>
+    </div>
+    <div id="completeProfileBox" class="auth-card hidden">
+      <h3>Complete seu cadastro</h3>
+      <p class="note">Falta seu WhatsApp e endereço para finalizar pedidos. Eles ficam salvos para a próxima vez.</p>
+      <label>Nome</label><input id="cpName" autocomplete="name">
+      <label>Celular (WhatsApp)</label><input id="cpPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
+      <label>Rua</label><input id="cpStreet">
+      <label>Número</label><input id="cpNumber">
+      <label>Bairro</label><input id="cpNeighbourhood">
+      <label>Cidade</label><input id="cpCity" value="Guaramirim">
+      <p style="margin-top:12px"><button id="cpSave" type="button" style="width:100%">Salvar meus dados</button></p>
+      <p id="cpMsg" class="note"></p>
+    </div>
+    <p id="authHello"></p>
+    <p id="authData" class="note"></p>
+    <p><button id="editProfileBtn" type="button" class="ghost small">Editar meu perfil</button></p>
+    <div id="editProfileBox" class="auth-card hidden">
+      <h3>Editar meu perfil</h3>
+      <p class="note">Mudou de endereço ou de WhatsApp? Atualize aqui — vale para os próximos pedidos. Os pedidos antigos não mudam.</p>
+      <label>Nome</label><input id="epName" autocomplete="name">
+      <label>E-mail</label><input id="epEmail" type="email" autocomplete="email">
+      <p id="epEmailNote" class="note"></p>
+      <label>Celular (WhatsApp)</label><input id="epPhone" placeholder="(47) 9 8888-8888" autocomplete="tel">
+      <label>Rua</label><input id="epStreet" autocomplete="street-address">
+      <label>Número</label><input id="epNumber">
+      <label>Bairro</label><input id="epNeighbourhood">
+      <label>Cidade</label><input id="epCity" value="Guaramirim">
+      <p style="margin-top:12px"><button id="epSave" type="button" style="width:100%">Salvar meu perfil</button></p>
+      <p><button id="epCancel" type="button" class="ghost small">Cancelar</button></p>
+      <p id="epMsg" class="note"></p>
+    </div>
+    <h3>Programa de pontos</h3>
+    <div id="myPoints"><p class="note">Carregando pontos…</p></div>
+    <h3>Meus pedidos</h3>
+    <div id="myOrders"><p class="note">Nenhum pedido ainda.</p></div>
+    <p style="margin-top:16px"><button id="aLogoutBtn" type="button" class="ghost">Sair da conta</button></p>
+  </div>
+</aside>
+
+<footer>
+  <div class="wrap foot-grid">
+    <div>
+      <h3>Pancho Artesanal Burguer</h3>
+      <p>Feito à mão, com carinho — Guaramirim/SC.</p>
+      <p><a href="https://wa.me/5547988493651" target="_blank" rel="noopener">WhatsApp (47) 98849-3651</a></p>
+    </div>
+    <div>
+      <h3>Pagamento</h3>
+      <p>Pix, dinheiro com troco e cartão na maquininha (na entrega ou na retirada).</p>
+    </div>
+    <div>
+      <h3>Entrega</h3>
+      <p>Taxa de entrega calculada automaticamente pelo seu endereço ou localização. Sem endereço, a taxa é combinada no WhatsApp.</p>
+    </div>
+    <div>
+      <h3>Endereço e horários</h3>
+      <p id="footInfo"></p>
+    </div>
+  </div>
+  <div class="wrap foot-bottom">
+    <p class="hand">obrigado pela preferência!</p>
+    <p><a href="/admin">Área do dono (administrador)</a></p>
+  </div>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>
