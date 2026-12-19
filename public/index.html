@@ -1072,19 +1072,11 @@
   <section class="wrap owner-login" id="ownerLogin">
     <p class="sec-index">Acesso restrito</p>
     <h2>Área <em>administrativa</em></h2>
-    <p class="lede">Pedidos ao vivo, pedido manual, painel, cardápio, promoções para Panchers fiéis e entrega ficam aqui, numa página separada. O financeiro fica dentro do painel do dono, atrás de uma segunda senha — a Equipe Pancho usa o sistema sem ver o dinheiro da casa. Panchers são os clientes — quem abre a loja como Pancher não vê nada desta tela.</p>
+    <p class="lede">Pedidos ao vivo, pedido manual, painel, cardápio, promoções para Panchers fiéis e entrega ficam aqui, numa página separada. Nesta demonstração, a área administrativa e o financeiro abrem sem senha, para o dono avaliar tudo sem travar em login. No sistema real, os acessos serão protegidos. Panchers são os clientes — quem abre a loja como Pancher não vê nada desta tela.</p>
     <form class="owner-login-form" id="ownerLoginForm">
-      <div class="field">
-        <label for="ownerUser">Usuário</label>
-        <input id="ownerUser" type="text" value="equipe" autocomplete="off">
-      </div>
-      <div class="field">
-        <label for="ownerPass">Senha</label>
-        <input id="ownerPass" type="password" placeholder="Sua senha" autocomplete="off">
-      </div>
-      <button type="submit" class="btn-primary">Entrar no painel</button>
+      <button type="submit" class="btn-primary">Entrar na área administrativa</button>
       <p class="form-feedback" id="ownerLoginFeedback" role="status"></p>
-      <p class="model-note" style="margin:14px 0 0"><b>Modelo:</b> a senha de exemplo é <b>pancho123</b>. No sistema real, esse acesso é protegido de verdade.</p>
+      <p class="model-note" style="margin:14px 0 0"><b>Demonstração sem senha:</b> é só tocar no botão para avaliar. No sistema real, esse acesso será protegido.</p>
     </form>
   </section>
 
@@ -1092,7 +1084,7 @@
     <p class="sec-index">Painel interno</p>
     <div class="sec-head">
       <h2>Gestão <em>da casa</em></h2>
-      <p>Área interna da Equipe Pancho, depois do login. Nada daqui aparece na página que o Pancher abre — e o financeiro ainda pede a senha dele. Dados de exemplo.</p>
+      <p>Área interna da Equipe Pancho. Nesta demonstração ela abre sem senha. Nada daqui aparece na página que o Pancher abre. Dados de exemplo.</p>
     </div>
 
     <div class="tabs" role="tablist" aria-label="Telas da área administrativa">
@@ -1199,7 +1191,7 @@
     <!-- PAINEL (com o financeiro dentro, atrás de outra senha) -->
     <div class="panel" role="tabpanel" id="panel-painel" aria-labelledby="tab-painel" hidden>
       <h3>Painel <em>do dono</em></h3>
-      <p class="lede">O dia da casa em uma tela. O financeiro fica aqui dentro, mas trancado com uma segunda senha: os cozinheiros usam pedidos e cardápio sem ver quanto a casa faturou.</p>
+      <p class="lede">O dia da casa em uma tela. Nesta demonstração, o financeiro abre sem senha para o dono avaliar. No sistema real, ele ficará protegido para a cozinha não ver quanto a casa faturou.</p>
       <div class="stats">
         <div><b>31</b><span>Pedidos hoje</span></div>
         <div><b id="statOrdersWaiting">2</b><span>Aguardando aceite</span></div>
@@ -1211,21 +1203,17 @@
         <div class="finance-head">
           <div>
             <h3>Financeiro <em>da semana</em></h3>
-            <p class="lede">Quanto entrou, quanto saiu e o que sobrou — sem planilha paralela. Só abre com a senha do financeiro, que é diferente da senha de entrada do sistema.</p>
+            <p class="lede">Quanto entrou, quanto saiu e o que sobrou — sem planilha paralela. Nesta demonstração, abre sem senha.</p>
           </div>
           <button type="button" class="btn-small" id="financeLockBtn" hidden>Trancar financeiro</button>
         </div>
 
         <form class="finance-lock" id="financeLockForm">
-          <h4>Financeiro trancado</h4>
-          <p>Digite a senha do financeiro para ver vendas, entradas e saídas. Ao sair desta aba, ele tranca de novo sozinho.</p>
-          <div class="field">
-            <label for="financePass">Senha do financeiro</label>
-            <input id="financePass" type="password" placeholder="Senha só do dono" autocomplete="off">
-          </div>
+          <h4>Financeiro da demonstração</h4>
+          <p>Toque no botão para ver vendas, entradas e saídas. Nesta demonstração, não precisa de senha.</p>
           <button type="submit" class="btn-primary">Abrir o financeiro</button>
           <p class="form-feedback" id="financeFeedback" role="status"></p>
-          <p class="model-note"><b>Modelo:</b> a senha do financeiro de exemplo é <b>financeiro123</b> — diferente da senha de entrada (<b>pancho123</b>), que a Equipe Pancho também usa. No sistema real, cada senha é protegida de verdade.</p>
+          <p class="model-note"><b>Demonstração sem senha:</b> no sistema real, o financeiro terá proteção própria.</p>
         </form>
 
         <div id="financeContent" hidden>
@@ -1759,7 +1747,8 @@
           "name": "Combo Sexta Tropical",
           "ing": "2 Tropical Burguer + fritas + anéis de cebola + 2 potinhos de maionese da casa.",
           "price": 60.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/965612_foto_mini.jpg"
       },
       {
           "id": "combo-pra-galera",
@@ -1767,7 +1756,8 @@
           "name": "Combo pra Galera",
           "ing": "10x Especiais Kid's + 1 Guaraná 2L. Pão brioche, hambúrguer gourmet, queijo fatiado, maionese caseira e ketchup sauce.",
           "price": 149.9,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1269270_foto_mini.jpg"
       },
       {
           "id": "chilli-burguer",
@@ -1775,7 +1765,8 @@
           "name": "Chilli Burguer",
           "ing": "Pão brioche, maionese chipotle, sweet chilli, hambúrguer gourmet, cebola roxa, cream cheese e porção de batatas fritas. Levemente apimentado.",
           "price": 25.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567622_foto_mini.png"
       },
       {
           "id": "house-burguer",
@@ -1783,7 +1774,8 @@
           "name": "House Burguer",
           "ing": "Pão brioche, molho verde, ketchup sauce, hambúrguer gourmet, queijo, cebola roxa, sweet picles, molho cheddar e batata frita.",
           "price": 25.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567623_foto_mini.jpg"
       },
       {
           "id": "bacon-burguer",
@@ -1791,7 +1783,8 @@
           "name": "Bacon Burguer",
           "ing": "Pão brioche, ketchup sauce, cebola caramelizada, hambúrguer gourmet, molho cheddar, bacon, maionese verde e batatas fritas.",
           "price": 28.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/665700_foto_mini.png"
       },
       {
           "id": "rib-s-burguer",
@@ -1799,7 +1792,8 @@
           "name": "Rib's Burguer",
           "ing": "Pão brioche, ketchup sauce, cebola caramelizada, hambúrguer gourmet, molho cheddar, costelinha suína desfiada no BBQ, maionese verde e batatas fritas.",
           "price": 32.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567624_foto_mini.jpg"
       },
       {
           "id": "egg-burguer",
@@ -1807,7 +1801,8 @@
           "name": "Egg Burguer",
           "ing": "Pão brioche, maionese verde, 2 anéis de cebola, hambúrguer gourmet, molho cheddar, ovo mollet, ketchup original e batatas fritas.",
           "price": 27.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567625_foto_mini.jpg"
       },
       {
           "id": "double-burguer",
@@ -1815,7 +1810,8 @@
           "name": "Double Burguer",
           "ing": "Pão brioche, ketchup sauce, cebola caramelizada, 2 hambúrgueres gourmet, molho cheddar, queijo, maionese verde e batatas fritas.",
           "price": 32.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567626_foto_mini.jpg"
       },
       {
           "id": "orion-burguer",
@@ -1823,7 +1819,8 @@
           "name": "Orion Burguer",
           "ing": "Pão brioche, maionese verde, 2 anéis de cebola, hambúrguer gourmet, molho cheddar, barbecue e batatas fritas.",
           "price": 25.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/744328_foto_mini.jpg"
       },
       {
           "id": "chicken-burguer",
@@ -1831,7 +1828,8 @@
           "name": "Chicken Burguer",
           "ing": "Pão brioche, maionese verde, cebola caramelizada, hambúrguer gourmet, molho cheddar, frango desfiado, ketchup sauce e batatas fritas.",
           "price": 29.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/750595_foto_mini.png"
       },
       {
           "id": "especial-kid-s",
@@ -1839,7 +1837,8 @@
           "name": "Especial Kid's",
           "ing": "Pão brioche, maionese verde, hambúrguer gourmet, queijo, ketchup sauce e batata frita (ou smile).",
           "price": 21.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567627_foto_mini.jpg"
       },
       {
           "id": "calabresa-burguer",
@@ -1847,7 +1846,8 @@
           "name": "Calabresa Burguer",
           "ing": "Pão brioche, maionese verde, cebola caramelizada, hambúrguer gourmet, molho cheddar, calabresa, ketchup sauce e batata frita.",
           "price": 28.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/965613_foto_mini.jpg"
       },
       {
           "id": "tropical-burguer",
@@ -1855,7 +1855,8 @@
           "name": "Tropical Burguer",
           "ing": "Pão brioche, maionese verde, cebola roxa, alface americano, tomate, picles agridoce, queijo, hambúrguer gourmet, ketchup sauce e batata frita.",
           "price": 26.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/965612_foto_mini.jpg"
       },
       {
           "id": "heart-burguer",
@@ -1863,7 +1864,8 @@
           "name": "Heart Burguer",
           "ing": "Pão brioche, maionese verde, alface americano, tomate, hambúrguer gourmet, coração, cream cheese, ketchup sauce e batatas fritas.",
           "price": 36.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/965611_foto_mini.jpg"
       },
       {
           "id": "dog-gourmet",
@@ -1871,7 +1873,8 @@
           "name": "Dog Gourmet",
           "ing": "Pão de dog, 2 salsichas, vinagrete, maionese verde, cream cheese, ketchup e batata palha.",
           "price": 20.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/744453_foto_mini.jpg"
       },
       {
           "id": "dog-gourmet-calabresa",
@@ -1879,7 +1882,8 @@
           "name": "Dog Gourmet Calabresa",
           "ing": "Pão de dog, 2 salsichas, vinagrete, maionese verde, cream cheese, ketchup sauce, calabresa e batata palha.",
           "price": 23.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/744454_foto_mini.jpg"
       },
       {
           "id": "dog-gourmet-bacon",
@@ -1887,7 +1891,8 @@
           "name": "Dog Gourmet Bacon",
           "ing": "Pão de dog, 2 salsichas, vinagrete, maionese verde, molho cheddar, ketchup sauce, bacon e batata palha.",
           "price": 24.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/744455_foto_mini.jpg"
       },
       {
           "id": "dog-frango-gourmet",
@@ -1895,7 +1900,8 @@
           "name": "Dog Frango Gourmet",
           "ing": "Pão de dog, 2 salsichas, vinagrete, maionese verde, molho cheddar, ketchup original, frango desfiado com requeijão e batata palha.",
           "price": 26.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/965992_foto_mini.jpg"
       },
       {
           "id": "meat-dog",
@@ -1903,7 +1909,8 @@
           "name": "Meat Dog",
           "ing": "Pão de dog, 2 salsichas, vinagrete, maionese verde, molho cheddar, costelinha de porco desfiada com BBQ, ketchup sauce e batata palha.",
           "price": 28.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/750596_foto_mini.jpg"
       },
       {
           "id": "pepper-dog",
@@ -1911,7 +1918,8 @@
           "name": "Pepper Dog",
           "ing": "Pão de dog, 2 salsichas, vinagrete, maionese chipotle, cream cheese, sweet chilli e batata palha.",
           "price": 22.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/965991_foto_mini.jpg"
       },
       {
           "id": "love-dog",
@@ -1919,7 +1927,8 @@
           "name": "Love Dog",
           "ing": "Pão de dog, 2 salsichas, vinagrete, maionese verde, cream cheese, ketchup sauce, coração e batata palha.",
           "price": 31.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/965997_foto_mini.jpg"
       },
       {
           "id": "fritas",
@@ -1927,7 +1936,8 @@
           "name": "Fritas",
           "ing": "500g de batata palito + potinho de maionese e ketchup.",
           "price": 28.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567633_foto_mini.png"
       },
       {
           "id": "fritas-com-bacon",
@@ -1935,7 +1945,8 @@
           "name": "Fritas com Bacon",
           "ing": "500g de batata palito com bacon + potinho de maionese e ketchup.",
           "price": 33.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567634_foto_mini.png"
       },
       {
           "id": "fritas-rusticas",
@@ -1943,7 +1954,8 @@
           "name": "Fritas Rústicas",
           "ing": "500g de batata rústica + potinho de maionese e ketchup.",
           "price": 40.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971667_foto_mini.jpg"
       },
       {
           "id": "fritas-com-costelinha-bbq",
@@ -1951,7 +1963,8 @@
           "name": "Fritas com Costelinha BBQ",
           "ing": "500g de batata palito com costelinha suína desfiada com BBQ + potinho de maionese e ketchup.",
           "price": 38.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567636_foto_mini.jpg"
       },
       {
           "id": "pop-s-chicken-300g",
@@ -1959,7 +1972,8 @@
           "name": "Pop's Chicken 300g",
           "ing": "300 gramas de peito de frango empanado frito.",
           "price": 20.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/744451_foto_mini.jpg"
       },
       {
           "id": "fritas-com-calabresa",
@@ -1967,7 +1981,8 @@
           "name": "Fritas com Calabresa",
           "ing": "500 gramas de batata palito com calabresa + potinho de maionese e ketchup.",
           "price": 33.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/744449_foto_mini.jpg"
       },
       {
           "id": "fritas-com-calabresa-e-bacon",
@@ -1975,7 +1990,8 @@
           "name": "Fritas com Calabresa e Bacon",
           "ing": "500 gramas de batata palito com calabresa e bacon + potinho de maionese e ketchup.",
           "price": 44.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/744450_foto_mini.jpg"
       },
       {
           "id": "fritas-com-frango-cremoso",
@@ -1983,7 +1999,8 @@
           "name": "Fritas com Frango Cremoso",
           "ing": "500g de batata palito e frango desfiado com cream cheese + potinho de maionese e ketchup.",
           "price": 38.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971676_foto_mini.jpg"
       },
       {
           "id": "aipim-crocante-500g",
@@ -1991,7 +2008,8 @@
           "name": "Aipim Crocante 500g",
           "ing": "500 gramas de aipim + potinho de maionese e ketchup.",
           "price": 30.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/744452_foto_mini.png"
       },
       {
           "id": "porcao-onions-ring",
@@ -1999,7 +2017,8 @@
           "name": "Porção Onions Ring",
           "ing": "Porção grande de anéis de cebola fritos, na embalagem de 500ml.",
           "price": 33.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971686_foto_mini.jpeg"
       },
       {
           "id": "fritas-com-coracao",
@@ -2007,7 +2026,8 @@
           "name": "Fritas com Coração",
           "ing": "500g de batatas fritas com coração + potinho de maionese e ketchup.",
           "price": 40.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971687_foto_mini.jpeg"
       },
       {
           "id": "porcao-familia",
@@ -2015,7 +2035,8 @@
           "name": "Porção Família",
           "ing": "Cerca de 1,5kg de porção: batatas palito, frango desfiado com cream cheese, bacon, calabresa e costelinha suína desfiada com BBQ + potinho de maionese e ketchup.",
           "price": 85.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971690_foto_mini.jpg"
       },
       {
           "id": "pasteis-15-x-10cm",
@@ -2023,7 +2044,8 @@
           "name": "Pastéis 15 x 10cm",
           "ing": "Escolha até 2 sabores. Escreva os sabores na observação do pedido.",
           "price": 13.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1046567_foto_mini.jpg"
       },
       {
           "id": "pasteis-doces-15-x-10cm",
@@ -2031,7 +2053,8 @@
           "name": "Pastéis Doces 15 x 10cm",
           "ing": "Escolha até 2 sabores. Escreva os sabores na observação do pedido.",
           "price": 13.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1046569_foto_mini.jpg"
       },
       {
           "id": "acai",
@@ -2039,7 +2062,8 @@
           "name": "Açaí",
           "ing": "Monte do seu jeito: escolha tamanho e acompanhamentos na observação do pedido.",
           "price": 11.0,
-          "from": true
+          "from": true,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1048309_foto_mini.jpg"
       },
       {
           "id": "cupuacu",
@@ -2047,7 +2071,8 @@
           "name": "Cupuaçu",
           "ing": "Monte do seu jeito: escolha tamanho e acompanhamentos na observação do pedido.",
           "price": 11.0,
-          "from": true
+          "from": true,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1048312_foto_mini.jpg"
       },
       {
           "id": "sorvete",
@@ -2055,7 +2080,8 @@
           "name": "Sorvete",
           "ing": "Creme americano. Monte do seu jeito na observação do pedido.",
           "price": 11.0,
-          "from": true
+          "from": true,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1048313_foto_mini.jpg"
       },
       {
           "id": "acai-com-cupuacu",
@@ -2063,7 +2089,8 @@
           "name": "Açaí com Cupuaçu",
           "ing": "Monte do seu jeito: escolha tamanho e acompanhamentos na observação do pedido.",
           "price": 11.0,
-          "from": true
+          "from": true,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1144940_foto_mini.jpeg"
       },
       {
           "id": "coca-cola-original-2l",
@@ -2071,7 +2098,8 @@
           "name": "Coca-Cola Original 2L",
           "ing": "Garrafa 2 litros.",
           "price": 14.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567675_foto_mini.jpg"
       },
       {
           "id": "coca-cola-zero-2l",
@@ -2079,7 +2107,8 @@
           "name": "Coca-Cola Zero 2L",
           "ing": "Garrafa 2 litros.",
           "price": 14.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971694_foto_mini.jpg"
       },
       {
           "id": "guarana-antarctica-2l",
@@ -2087,7 +2116,8 @@
           "name": "Guaraná Antarctica 2L",
           "ing": "Garrafa 2 litros.",
           "price": 14.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567677_foto_mini.jpg"
       },
       {
           "id": "fanta-laranja-2l",
@@ -2095,7 +2125,8 @@
           "name": "Fanta Laranja 2L",
           "ing": "Garrafa 2 litros.",
           "price": 14.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567676_foto_mini.jpg"
       },
       {
           "id": "fanta-uva-2l",
@@ -2103,7 +2134,8 @@
           "name": "Fanta Uva 2L",
           "ing": "Garrafa 2 litros.",
           "price": 14.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/690293_foto_mini.jpg"
       },
       {
           "id": "sprite-2l",
@@ -2111,7 +2143,8 @@
           "name": "Sprite 2L",
           "ing": "Garrafa 2 litros.",
           "price": 14.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1151368_foto_mini.jpg"
       },
       {
           "id": "coca-cola-600ml",
@@ -2119,7 +2152,8 @@
           "name": "Coca-Cola 600ml",
           "ing": "Garrafa 600ml.",
           "price": 9.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567674_foto_mini.jpg"
       },
       {
           "id": "coca-cola-zero-600ml",
@@ -2127,7 +2161,8 @@
           "name": "Coca-Cola Zero 600ml",
           "ing": "Garrafa 600ml.",
           "price": 9.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971703_foto_mini.jpg"
       },
       {
           "id": "guarana-antarctica-600ml",
@@ -2135,7 +2170,8 @@
           "name": "Guaraná Antarctica 600ml",
           "ing": "Garrafa 600ml.",
           "price": 9.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971707_foto_mini.jpg"
       },
       {
           "id": "coca-cola-lata",
@@ -2143,7 +2179,8 @@
           "name": "Coca-Cola Lata",
           "ing": "Lata 350ml.",
           "price": 7.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567679_foto_mini.jpg"
       },
       {
           "id": "coca-zero-lata",
@@ -2151,7 +2188,8 @@
           "name": "Coca Zero Lata",
           "ing": "Lata 350ml.",
           "price": 7.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1246628_foto_mini.jpg"
       },
       {
           "id": "guarana-antarctica-lata-350ml",
@@ -2159,7 +2197,8 @@
           "name": "Guaraná Antarctica Lata 350ml",
           "ing": "Lata 350ml.",
           "price": 7.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567680_foto_mini.jpg"
       },
       {
           "id": "fanta-laranja-lata-350ml",
@@ -2167,7 +2206,8 @@
           "name": "Fanta Laranja Lata 350ml",
           "ing": "Lata 350ml.",
           "price": 7.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/567678_foto_mini.jpg"
       },
       {
           "id": "fanta-uva-lata",
@@ -2175,7 +2215,8 @@
           "name": "Fanta Uva Lata",
           "ing": "Lata 350ml.",
           "price": 7.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971710_foto_mini.jpg"
       },
       {
           "id": "fanta-maracuja-lata",
@@ -2183,7 +2224,8 @@
           "name": "Fanta Maracujá Lata",
           "ing": "Lata 350ml.",
           "price": 7.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1151369_foto_mini.jpg"
       },
       {
           "id": "energetico-lata-473ml",
@@ -2191,7 +2233,8 @@
           "name": "Energético Lata 473ml",
           "ing": "Lata 473ml.",
           "price": 9.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971733_foto_mini.jpeg"
       },
       {
           "id": "polpa-500ml",
@@ -2199,7 +2242,8 @@
           "name": "Polpa 500ml",
           "ing": "Suco de polpa 500ml.",
           "price": 12.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971735_foto_mini.jpg"
       },
       {
           "id": "agua-com-gas",
@@ -2207,7 +2251,8 @@
           "name": "Água com Gás",
           "ing": "Garrafa 500ml.",
           "price": 3.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971720_foto_mini.jpg"
       },
       {
           "id": "agua-sem-gas",
@@ -2215,7 +2260,8 @@
           "name": "Água sem Gás",
           "ing": "Garrafa 500ml.",
           "price": 3.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971787_foto_mini.jpg"
       },
       {
           "id": "heineken-long-neck",
@@ -2223,7 +2269,8 @@
           "name": "Heineken Long Neck",
           "ing": "Long neck 330ml.",
           "price": 10.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/674156_foto_mini.jpeg"
       },
       {
           "id": "budweiser-long-neck",
@@ -2231,7 +2278,8 @@
           "name": "Budweiser Long Neck",
           "ing": "Long neck 330ml.",
           "price": 10.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/674154_foto_mini.jpeg"
       },
       {
           "id": "budweiser-lata",
@@ -2239,7 +2287,8 @@
           "name": "Budweiser Lata",
           "ing": "Lata 350ml.",
           "price": 7.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971713_foto_mini.jpg"
       },
       {
           "id": "amstel-lata-350ml",
@@ -2247,7 +2296,8 @@
           "name": "Amstel Lata 350ml",
           "ing": "Lata 350ml.",
           "price": 6.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/674157_foto_mini.jpeg"
       },
       {
           "id": "antarctica-lata",
@@ -2255,7 +2305,8 @@
           "name": "Antarctica Lata",
           "ing": "Lata 350ml.",
           "price": 6.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971714_foto_mini.png"
       },
       {
           "id": "skol-lata",
@@ -2263,7 +2314,8 @@
           "name": "Skol Lata",
           "ing": "Lata 350ml.",
           "price": 6.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971715_foto_mini.jpg"
       },
       {
           "id": "brahma-lata",
@@ -2271,7 +2323,8 @@
           "name": "Brahma Lata",
           "ing": "Lata 350ml.",
           "price": 6.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971716_foto_mini.jpg"
       },
       {
           "id": "kaiser-lata-350ml",
@@ -2279,7 +2332,8 @@
           "name": "Kaiser Lata 350ml",
           "ing": "Lata 350ml.",
           "price": 5.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/674161_foto_mini.jpeg"
       },
       {
           "id": "caipirinha-de-limao-400ml",
@@ -2287,7 +2341,8 @@
           "name": "Caipirinha de Limão 400ml",
           "ing": "Gelo, limão, cachaça e açúcar.",
           "price": 15.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1144941_foto_mini.jpg"
       },
       {
           "id": "caipirinha-de-morango-400ml",
@@ -2295,7 +2350,8 @@
           "name": "Caipirinha de Morango 400ml",
           "ing": "Gelo, limão, morango, açúcar e cachaça.",
           "price": 15.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1144943_foto_mini.jpg"
       },
       {
           "id": "caipirinha-de-maracuja-400ml",
@@ -2303,7 +2359,8 @@
           "name": "Caipirinha de Maracujá 400ml",
           "ing": "Gelo, limão, maracujá, cachaça e açúcar.",
           "price": 15.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/1144944_foto_mini.jpg"
       },
       {
           "id": "caipirinha-de-vinho-500ml",
@@ -2311,7 +2368,8 @@
           "name": "Caipirinha de Vinho 500ml",
           "ing": "Vinho suave, gelo, limão, cachaça e açúcar.",
           "price": 20.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971731_foto_mini.jpeg"
       },
       {
           "id": "cuba-500ml",
@@ -2319,7 +2377,8 @@
           "name": "Cuba 500ml",
           "ing": "Coca-Cola com vodka e gelo.",
           "price": 18.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971728_foto_mini.jpeg"
       },
       {
           "id": "gin-tropical-500ml",
@@ -2327,7 +2386,8 @@
           "name": "Gin Tropical 500ml",
           "ing": "Gin, gelo e energético. Escreva o sabor de preferência na observação do pedido.",
           "price": 18.0,
-          "from": false
+          "from": false,
+          "photo": "https://pachoartesanalburguer.deeliv.app/uploads/modules/itens/971729_foto_mini.jpeg"
       }
   ];
 
@@ -2901,21 +2961,16 @@
 
   byId("ownerLoginForm").addEventListener("submit", function(e){
     e.preventDefault();
-    if (byId("ownerPass").value === "pancho123"){
-      ownerLogged = true;
-      byId("ownerLogin").hidden = true;
-      byId("ownerDash").hidden = false;
-      byId("ownerLogout").hidden = false;
-      byId("ownerLoginFeedback").textContent = "";
-      window.scrollTo(0, 0);
-    } else {
-      byId("ownerLoginFeedback").textContent = "Senha incorreta. Neste modelo, use pancho123.";
-    }
+    ownerLogged = true;
+    byId("ownerLogin").hidden = true;
+    byId("ownerDash").hidden = false;
+    byId("ownerLogout").hidden = false;
+    byId("ownerLoginFeedback").textContent = "";
+    window.scrollTo(0, 0);
   });
   byId("ownerLogout").addEventListener("click", function(){
     ownerLogged = false;
     lockFinance();
-    byId("ownerPass").value = "";
     byId("ownerDash").hidden = true;
     byId("ownerLogin").hidden = false;
     byId("ownerLogout").hidden = true;
@@ -2937,36 +2992,27 @@
     });
   });
 
-  /* ---------- financeiro: segunda senha, dentro do painel ----------
-     A senha de entrada (pancho123) a equipe toda usa. O financeiro
-     só abre com a senha dele (financeiro123 neste modelo) e tranca
-     sozinho ao trocar de aba ou sair do sistema. */
+  /* ---------- financeiro dentro do painel ----------
+     Nesta demonstração abre sem senha. No sistema real, terá
+     proteção própria e trancará ao trocar de aba ou sair. */
   var financeUnlocked = false;
   function lockFinance(){
     financeUnlocked = false;
     byId("financeContent").hidden = true;
     byId("financeLockForm").hidden = false;
     byId("financeLockBtn").hidden = true;
-    byId("financePass").value = "";
     byId("financeFeedback").textContent = "";
   }
   byId("financeLockForm").addEventListener("submit", function(e){
     e.preventDefault();
-    if (byId("financePass").value === "financeiro123"){
-      financeUnlocked = true;
-      byId("financeLockForm").hidden = true;
-      byId("financeContent").hidden = false;
-      byId("financeLockBtn").hidden = false;
-      byId("financePass").value = "";
-      byId("financeFeedback").textContent = "";
-    } else {
-      byId("financeFeedback").textContent = "Senha do financeiro incorreta. Neste modelo, use financeiro123.";
-      byId("financePass").select();
-    }
+    financeUnlocked = true;
+    byId("financeLockForm").hidden = true;
+    byId("financeContent").hidden = false;
+    byId("financeLockBtn").hidden = false;
+    byId("financeFeedback").textContent = "";
   });
   byId("financeLockBtn").addEventListener("click", function(){
     lockFinance();
-    byId("financePass").focus();
   });
 
   /* cliente: entra com o e-mail e a senha criados na ativação
