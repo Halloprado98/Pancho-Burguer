@@ -529,6 +529,31 @@
   .foot-in a.foot-owner{color:var(--faint)}
   .foot-in a.foot-owner:hover{color:var(--amber)}
   body.in-owner .dock,body.in-owner .sheet,body.in-owner .sheet-backdrop{display:none}
+  #donoView .lede:not(#pointsPreviewText),#donoView .model-note,#donoView .field-help,#donoView .steps,#donoView .msg-note,#donoView .editor-lede,#donoView .cart-note,#donoView .edit-note,#donoView .sec-head p,#donoView .finance-lock>p:not(.form-feedback){display:none!important}
+  .addon-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.72);opacity:0;pointer-events:none;transition:opacity .25s;z-index:80}
+  .addon-backdrop.show{opacity:1;pointer-events:auto}
+  .addon-sheet{position:fixed;left:50%;bottom:0;transform:translate(-50%,105%);width:min(680px,100%);max-height:92vh;overflow:auto;background:#171717;border:1px solid var(--line);border-bottom:0;border-radius:4px 4px 0 0;padding:24px 24px 28px;z-index:81;transition:transform .3s}
+  .addon-sheet.show{transform:translate(-50%,0)}
+  .addon-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+  .addon-head h2{font-family:var(--serif);font-size:30px;line-height:1.05;margin:0}
+  .addon-head p{color:var(--muted);margin:6px 0 0;font-size:14px}
+  .addon-group{border-top:1px solid var(--line);margin-top:22px;padding-top:18px}
+  .addon-group-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-bottom:8px}
+  .addon-group-head h3{font-family:var(--serif);font-size:21px;margin:0}
+  .addon-group-head span{color:var(--faint);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+  .addon-option{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid rgba(245,242,235,.08)}
+  .addon-option .addon-name{flex:1;min-width:0}
+  .addon-option .addon-name b{display:block;font-weight:700}
+  .addon-option .addon-name span{color:var(--amber);font-size:13px;font-weight:700}
+  .addon-qty{display:flex;align-items:center;gap:8px}
+  .addon-qty button{width:34px;height:34px;border:1px solid var(--line);border-radius:4px;background:transparent;color:var(--ink);font-size:19px;cursor:pointer}
+  .addon-qty button:disabled{opacity:.3;cursor:default}
+  .addon-qty output{min-width:18px;text-align:center;font-weight:800}
+  .addon-note{width:100%;margin-top:18px;background:#121212;border:1px solid var(--line);border-radius:4px;color:var(--ink);padding:13px 14px;font:inherit}
+  .addon-actions{display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:20px;position:sticky;bottom:-28px;background:#171717;padding:14px 0 28px}
+  .addon-actions .btn-primary{justify-content:center}
+  .line-options{display:block;color:var(--muted)!important;font-size:13px;line-height:1.45;margin-top:3px}
+  @media(max-width:560px){.addon-sheet{padding:20px 18px 24px}.addon-actions{bottom:-24px;padding-bottom:24px}}
 
   /* ---------- área administrativa (página separada) ---------- */
   .owner-topbar{border-bottom:1px solid var(--line)}
@@ -1138,7 +1163,7 @@
           </div>
           <div class="field">
             <label for="manualAddress">Endereço de entrega</label>
-            <input id="manualAddress" type="text" value="Rua das Flores, 450 — Centro" autocomplete="off">
+            <input id="manualAddress" type="text" value="Rua 28 de Agosto, 450 — Centro, Guaramirim/SC" autocomplete="off">
           </div>
           <div class="field">
             <label for="manualKm">Distância da hamburgueria até o Pancher (km)</label>
@@ -1209,7 +1234,7 @@
         </div>
 
         <form class="finance-lock" id="financeLockForm">
-          <h4>Financeiro da demonstração</h4>
+          <h4>Financeiro</h4>
           <p>Toque no botão para ver vendas, entradas e saídas. Nesta demonstração, não precisa de senha.</p>
           <button type="submit" class="btn-primary">Abrir o financeiro</button>
           <p class="form-feedback" id="financeFeedback" role="status"></p>
@@ -1605,7 +1630,7 @@
             <div class="toggle-wrap"><span class="state on" id="pickupState">Ativa</span>
               <button type="button" class="switch" id="pickupSwitch" role="switch" aria-checked="true" aria-label="Retirada no balcão"></button></div>
           </div>
-          <p class="form-feedback" id="deliveryFeedback" role="status">Clique num campo para mudar a distância ou o valor. A alteração vale na hora.</p>
+          <p class="form-feedback" id="deliveryFeedback" role="status"></p>
         </form>
         <div>
           <div class="cart-preview" aria-live="polite">
@@ -1626,7 +1651,7 @@
             <p class="lede" style="margin-bottom:18px;font-size:14px">No sistema real, o cliente informa o endereço e o Google Maps devolve os quilômetros de rota desde a hamburgueria. Neste modelo, digite a distância para ver a taxa que apareceria no carrinho dele.</p>
             <div class="field">
               <label for="simDest">Endereço do cliente</label>
-              <input class="addr-input" id="simDest" type="text" value="Rua das Flores, 450 — Centro" autocomplete="off">
+              <input class="addr-input" id="simDest" type="text" value="Rua 28 de Agosto, 450 — Centro, Guaramirim/SC" autocomplete="off">
             </div>
             <div class="field">
               <label for="simKm">Distância da hamburgueria até ele (km)</label>
@@ -1640,7 +1665,7 @@
             </div>
             <div class="specs" style="margin-top:20px" aria-live="polite">
               <div><span>Sai de</span><b>Pancho Burguer — R. Bonifácio Valler, 20 - Bananal do Sul, Guaramirim - SC</b></div>
-              <div><span>Entrega em</span><b id="simDestOut">Rua das Flores, 450 — Centro</b></div>
+              <div><span>Entrega em</span><b id="simDestOut">Rua 28 de Agosto, 450 — Centro, Guaramirim/SC</b></div>
               <div><span>Distância</span><b id="simRouteOut">—</b></div>
               <div><span>Taxa no carrinho</span><b id="simFeeOut">—</b></div>
             </div>
@@ -1673,7 +1698,7 @@
         <div class="specs">
           <div><span>Nome</span><b id="actName">Maria Clara</b></div>
           <div><span>WhatsApp</span><b id="actPhone">(47) 97777-2020</b></div>
-          <div><span>Endereço salvo</span><b id="actAddress">Rua das Flores, 450 — Centro</b></div>
+          <div><span>Endereço salvo</span><b id="actAddress">Rua 28 de Agosto, 450 — Centro, Guaramirim/SC</b></div>
           <div><span>Seu pedido</span><b id="actOrder">#1043 · 1x Bacon Burguer</b></div>
           <div><span>Total do pedido</span><b id="actTotal">R$ 33,00</b></div>
           <div><span>Conta de Pancher</span><b id="actStatus">Aguardando ativação</b></div>
@@ -1731,6 +1756,19 @@
   </div>
   <div id="sheetBody"></div>
   <p class="copy-feedback" id="copyFeedback" role="status"></p>
+</div>
+
+<div class="addon-backdrop" id="addonBackdrop"></div>
+<div class="addon-sheet" id="addonSheet" role="dialog" aria-modal="true" aria-labelledby="addonTitle" aria-hidden="true">
+  <div class="addon-head">
+    <div><h2 id="addonTitle">Adicionais</h2><p id="addonSubtitle"></p></div>
+    <button type="button" class="sheet-close" id="closeAddon" aria-label="Fechar adicionais">&times;</button>
+  </div>
+  <div id="addonBody"></div>
+  <div class="addon-actions">
+    <button type="button" class="btn-primary" id="confirmAddon">Adicionar ao pedido</button>
+    <button type="button" class="btn-ghost" id="cancelAddon">Voltar</button>
+  </div>
 </div>
 
 <script>
@@ -2398,7 +2436,7 @@
     if (!m.photo) m.photo = "";
   });
 
-  var cart = {}; // id -> qty
+  var cart = []; // linhas com item, adicionais e observação
 
   /* ---------- promoções e cupons ----------
      O administrativo manda o cupom só para clientes específicos
@@ -2427,13 +2465,215 @@
     for (var i=0;i<MENU.length;i++) if (MENU[i].id===id) return MENU[i];
     return null;
   }
+
+  /* Adicionais e valores conferidos no cardápio oficial da Pancho
+     no Deeliv em 19/12/2026. */
+  function opt(name, price){ return { name:name, price:price }; }
+  var POTINHOS = [
+    opt("Potinho de Maionese Verde",1.5), opt("Potinhos de Ketchup Sauce",1.5),
+    opt("Potinho de Cheddar",3), opt("Potinho de Cream Cheese",3),
+    opt("Potinho de Baconeise",2), opt("Potinho de Maionese Chipotle",2),
+    opt("Potinho de Sweet Chilli",2), opt("Potinho Barbecue",2)
+  ];
+  var ADICIONAIS_SALGADOS = [
+    opt("Bacon",6), opt("Cheddar",3), opt("Hambúrguer",10), opt("Ovo mollet",4),
+    opt("Costelinha BBQ",7), opt("Cream Cheese",3), opt("Coração",8), opt("Salsicha",3),
+    opt("Calabresa",6), opt("Frango",6), opt("Cebola Roxa",2),
+    opt("Cebola Caramelizada",2), opt("Picles",2), opt("Alface",2), opt("Tomate",2)
+  ];
+  var SABORES_PASTEL = ["Carnes","Ovos","Queijo","Presunto","Frango","Calabresa","Bacon","Milho","Cream Cheese","Vinagrete","Cebola Caramelizada","Orégano","Tomate e Orégano"];
+  function addonGroupsFor(m){
+    if (!m) return [];
+    if (m.cat === "Hambúrgueres") return [
+      { title:"Escolha a sua porção", required:true, max:1, single:true, options:[
+        opt("Batata palito",0), opt("Trocar por Batata rústica",3),
+        opt("Trocar por Anéis de cebola",6), opt("Adicionar Anéis de Cebola (3) com a batata",3)]},
+      { title:"Adicionais", max:5, options:ADICIONAIS_SALGADOS },
+      { title:"Potinhos", max:5, options:POTINHOS }
+    ];
+    if (m.cat === "Dogs") return [
+      { title:"Adicionais", max:5, options:ADICIONAIS_SALGADOS.filter(function(o){ return o.name !== "Hambúrguer"; }) },
+      { title:"Porção", max:1, single:true, options:[
+        opt("Adicionar Anéis de Cebola nos Dogs",8), opt("Adicionar Batatas Fritas nos Dogs",5),
+        opt("Adicionar Batata Rústicas",8)]},
+      { title:"Potinhos", max:5, options:POTINHOS },
+      { title:"Acompanhamento extra", max:1, single:true, options:[
+        opt("Batata palito 150g",10), opt("Batata Frita com Bacon 200G",20),
+        opt("Porção Pequena Anéis de Cebola",10)]}
+    ];
+    if (m.cat === "Porções") return [
+      { title:"Adicionais", max:10, options:[
+        opt("Bacon",10), opt("Calabresa",10), opt("Cheddar",5), opt("Coração",15),
+        opt("Costelinha Suína BBQ",12), opt("Cream Cheese",6), opt("Frango Cremoso",12),
+        opt("Trocar por Batata Rústica",16)]},
+      { title:"Molhos", max:10, options:[
+        opt("Baconese",2), opt("Barbecue",2), opt("Cheddar",2), opt("Cream Cheese",3),
+        opt("Ketchup",1.5), opt("Maionese verde",1.5), opt("Sweet Chilli",2)]}
+    ];
+    if (m.id === "pasteis-15-x-10cm") return [
+      { title:"Escolha até 2 sabores", max:2, options:SABORES_PASTEL.map(function(n){ return opt(n,0); }) },
+      { title:"Adicionais", max:10, options:SABORES_PASTEL.map(function(n){ return opt(n,3); }) }
+    ];
+    if (m.id === "pasteis-doces-15-x-10cm") return [
+      { title:"Escolha até 2 sabores", max:2, options:[
+        opt("Chocolate",0),opt("Chocolate Branco",0),opt("Coco Ralado",0),opt("Amendoim",0),
+        opt("Doce de Leite",0),opt("Doce de Chocolate",0),opt("Canela e Açúcar",0),
+        opt("Banana",1),opt("Morango",2)]},
+      { title:"Adicionais", max:10, options:[
+        opt("Chocolate",3),opt("Chocolate Branco",3),opt("Coco Ralado",3),opt("Amendoim",3),
+        opt("Doce de Leite",3),opt("Doce de Chocolate",3),opt("Canela e Açúcar",3),opt("Mamão",3),
+        opt("Banana",4),opt("Morango",5)]}
+    ];
+    if (m.id === "polpa-500ml") return [
+      { title:"Escolha o sabor do suco", required:true, max:1, single:true, options:
+        ["Laranja","Abacaxi","Morango","Maracujá","Uva","Limão","Abacaxi com hortelã","Cajá","Caju","Manga","Tangerina","Verde Detox","Graviola","Frutas vermelhas"].map(function(n){ return opt(n,0); }) }
+    ];
+    if (["acai","cupuacu","sorvete","acai-com-cupuacu"].indexOf(m.id) !== -1) return [
+      { title:"Tamanho do copo", required:true, max:1, single:true, options:[
+        opt("300 ml",0), opt("400 ml",2), opt("500 ml",4)]},
+      { title:"Adicionais", max:5, options:[opt("Banana",3),opt("Leite em Pó",3)]},
+      { title:"Mais adicionais", max:5, options:["Morango","Granola","Uva","Leite Condensado","Gotas de Chocolate","Caramelo","Paçoca","Amendoim","Confetos","Ovomaltine"].map(function(n){ return opt(n,4); })},
+      { title:"Adicionais especiais", max:5, options:["Kiwi","Creme de Laka","Mousse de Maracujá","Creme de Chocomaltine","Creme de Waffer","Creme e Bombom","Creme de Oreo","Creme de Avelã","Creme de Leitinho","Trento","Choco Balls","Creme de Kinder Bueno","Tortuguita"].map(function(n){ return opt(n,5); })}
+    ];
+    return [];
+  }
+  function lineOptionsTotal(line){
+    return (line.options || []).reduce(function(t,o){ return t + o.price * o.qty; }, 0);
+  }
+  function lineUnitTotal(line){
+    var m = item(line.id);
+    return (m ? m.price : 0) + lineOptionsTotal(line);
+  }
+  function lineOptionsText(line){
+    var parts = (line.options || []).map(function(o){
+      return (o.qty > 1 ? o.qty + "x " : "") + o.name + (o.price ? " (+" + fmt(o.price * o.qty) + ")" : "");
+    });
+    if (line.note) parts.push("Obs.: " + line.note);
+    return parts.join(" · ");
+  }
+  function addConfiguredLine(list, m, options, note){
+    var clean = (options || []).filter(function(o){ return o.qty > 0; });
+    var key = m.id + "|" + clean.map(function(o){ return o.group + ":" + o.name + ":" + o.qty; }).join("|") + "|" + (note || "");
+    for (var i=0;i<list.length;i++){
+      if (list[i].key === key){ list[i].qty++; return list[i]; }
+    }
+    var line = { key:key, id:m.id, qty:1, options:clean, note:note || "" };
+    list.push(line);
+    return line;
+  }
+  function countItemInLines(list, id){
+    return list.reduce(function(t,l){ return t + (l.id === id ? l.qty : 0); }, 0);
+  }
+
+  var addonState = null;
+  function openAddonPicker(m, target){
+    var groups = addonGroupsFor(m);
+    if (!groups.length){
+      if (target === "manual"){ addConfiguredLine(manualCart, m, [], ""); renderManual(); }
+      else { addConfiguredLine(cart, m, [], ""); renderOrder(); }
+      return;
+    }
+    addonState = { item:m, target:target, groups:groups, selected:groups.map(function(g){
+      return g.options.map(function(o,i){ return g.required && i === 0 ? 1 : 0; });
+    })};
+    byId("addonTitle").textContent = m.name;
+    byId("addonSubtitle").textContent = fmt(m.price) + (m.from ? " · a partir de" : "");
+    renderAddonPicker();
+    byId("addonBackdrop").classList.add("show");
+    byId("addonSheet").classList.add("show");
+    byId("addonSheet").setAttribute("aria-hidden","false");
+  }
+  function closeAddonPicker(){
+    byId("addonBackdrop").classList.remove("show");
+    byId("addonSheet").classList.remove("show");
+    byId("addonSheet").setAttribute("aria-hidden","true");
+    addonState = null;
+  }
+  function addonSelectedTotal(){
+    if (!addonState) return 0;
+    var total = addonState.item.price;
+    addonState.groups.forEach(function(g,gi){
+      g.options.forEach(function(o,oi){ total += o.price * addonState.selected[gi][oi]; });
+    });
+    return total;
+  }
+  function renderAddonPicker(){
+    if (!addonState) return;
+    var html = addonState.groups.map(function(g,gi){
+      var chosen = addonState.selected[gi].reduce(function(a,b){ return a+b; },0);
+      var rows = g.options.map(function(o,oi){
+        var q = addonState.selected[gi][oi];
+        return '<div class="addon-option"><div class="addon-name"><b>' + esc(o.name) + '</b>' +
+          '<span>' + (o.price ? "+ " + fmt(o.price) : "Sem acréscimo") + '</span></div>' +
+          '<div class="addon-qty">' +
+          '<button type="button" data-addon-dec="' + gi + ':' + oi + '" aria-label="Diminuir ' + esc(o.name) + '"' + (q ? "" : " disabled") + '>&minus;</button>' +
+          '<output>' + q + '</output>' +
+          '<button type="button" data-addon-inc="' + gi + ':' + oi + '" aria-label="Adicionar ' + esc(o.name) + '"' + (chosen >= g.max && !(g.single && q === 0) ? " disabled" : "") + '>+</button>' +
+          '</div></div>';
+      }).join("");
+      return '<section class="addon-group"><div class="addon-group-head"><h3>' + esc(g.title) + '</h3>' +
+        '<span>' + (g.required ? "Obrigatório · " : "") + chosen + ' de ' + g.max + '</span></div>' + rows + '</section>';
+    }).join("");
+    if (["Hambúrgueres","Dogs","Porções"].indexOf(addonState.item.cat) !== -1 || addonState.item.id === "polpa-500ml"){
+      html += '<input class="addon-note" id="addonNote" type="text" placeholder="Alguma observação para o preparo?" autocomplete="off">';
+    }
+    byId("addonBody").innerHTML = html;
+    byId("confirmAddon").textContent = "Adicionar ao pedido · " + fmt(addonSelectedTotal());
+    byId("addonBody").querySelectorAll("[data-addon-inc]").forEach(function(b){
+      b.addEventListener("click", function(){
+        var parts = b.getAttribute("data-addon-inc").split(":");
+        var gi = +parts[0], oi = +parts[1], g = addonState.groups[gi];
+        var chosen = addonState.selected[gi].reduce(function(a,x){ return a+x; },0);
+        if (g.single){
+          addonState.selected[gi] = g.options.map(function(_,i){ return i === oi ? 1 : 0; });
+        } else if (chosen < g.max) addonState.selected[gi][oi]++;
+        var note = byId("addonNote") ? byId("addonNote").value : "";
+        renderAddonPicker();
+        if (byId("addonNote")) byId("addonNote").value = note;
+      });
+    });
+    byId("addonBody").querySelectorAll("[data-addon-dec]").forEach(function(b){
+      b.addEventListener("click", function(){
+        var parts = b.getAttribute("data-addon-dec").split(":");
+        var gi = +parts[0], oi = +parts[1], g = addonState.groups[gi];
+        if (g.required && addonState.selected[gi][oi] === 1) return;
+        if (addonState.selected[gi][oi] > 0) addonState.selected[gi][oi]--;
+        var note = byId("addonNote") ? byId("addonNote").value : "";
+        renderAddonPicker();
+        if (byId("addonNote")) byId("addonNote").value = note;
+      });
+    });
+  }
+  byId("closeAddon").addEventListener("click", closeAddonPicker);
+  byId("cancelAddon").addEventListener("click", closeAddonPicker);
+  byId("addonBackdrop").addEventListener("click", closeAddonPicker);
+  byId("confirmAddon").addEventListener("click", function(){
+    if (!addonState) return;
+    var options = [];
+    addonState.groups.forEach(function(g,gi){
+      g.options.forEach(function(o,oi){
+        var q = addonState.selected[gi][oi];
+        if (q) options.push({ group:g.title, name:o.name, price:o.price, qty:q });
+      });
+    });
+    var note = byId("addonNote") ? byId("addonNote").value.trim() : "";
+    var m = addonState.item, target = addonState.target;
+    closeAddonPicker();
+    if (target === "manual"){
+      addConfiguredLine(manualCart, m, options, note);
+      byId("manualAddFeedback").textContent = m.name + " entrou no pedido manual.";
+      renderManual();
+    } else {
+      addConfiguredLine(cart, m, options, note);
+      renderOrder();
+    }
+  });
+
   function cartCount(){
-    var n=0; for (var k in cart) n+=cart[k]; return n;
+    return cart.reduce(function(n,l){ return n + l.qty; }, 0);
   }
   function cartTotal(){
-    var t=0;
-    for (var k in cart){ var m=item(k); if (m) t+=m.price*cart[k]; }
-    return t;
+    return cart.reduce(function(t,l){ return t + lineUnitTotal(l) * l.qty; }, 0);
   }
   function discountLabel(type, value){
     if (type === "frete") return "entrega grátis";
@@ -2614,13 +2854,12 @@
   menuCats.addEventListener("click", function(e){
     var btn = e.target.closest("[data-add]");
     if (!btn) return;
-    var id = btn.getAttribute("data-add");
-    cart[id] = (cart[id] || 0) + 1;
-    renderOrder();
+    var m = item(btn.getAttribute("data-add"));
+    if (m) openAddonPicker(m, "cliente");
   });
   function refreshAddButtons(){
     menuCats.querySelectorAll("[data-add]").forEach(function(b){
-      var q = cart[b.getAttribute("data-add")] || 0;
+      var q = countItemInLines(cart, b.getAttribute("data-add"));
       b.classList.toggle("added", q > 0);
       b.textContent = q > 0 ? "No pedido · " + q : "Pedir";
     });
@@ -2662,8 +2901,8 @@
 
   function renderSheet(){
     var body = byId("sheetBody");
-    var ids = Object.keys(cart).filter(function(k){ return cart[k] > 0 && item(k); });
-    if (!ids.length){
+    var lines = cart.filter(function(l){ return l.qty > 0 && item(l.id); });
+    if (!lines.length){
       body.innerHTML = '<p class="sheet-empty">Seu carrinho está vazio.</p>' +
         '<div class="sheet-actions"><button type="button" class="btn-primary" id="sheetGoMenu">Ver o cardápio</button></div>';
       byId("sheetGoMenu").addEventListener("click", function(){
@@ -2672,16 +2911,18 @@
       });
       return;
     }
-    var rows = ids.map(function(id){
-      var m = item(id), q = cart[id];
+    var rows = lines.map(function(line){
+      var m = item(line.id), q = line.qty, idx = cart.indexOf(line);
+      var opts = lineOptionsText(line);
       return '<li>' +
-        '<div class="name"><b>'+m.name+'</b><span>'+fmt(m.price)+' cada</span></div>' +
+        '<div class="name"><b>'+esc(m.name)+'</b><span>'+fmt(lineUnitTotal(line))+' cada</span>' +
+        (opts ? '<span class="line-options">'+esc(opts)+'</span>' : '') + '</div>' +
         '<div class="qty">' +
-          '<button type="button" data-dec="'+id+'" aria-label="Diminuir '+m.name+'">&minus;</button>' +
-          '<output aria-label="Quantidade de '+m.name+'">'+q+'</output>' +
-          '<button type="button" data-inc="'+id+'" aria-label="Aumentar '+m.name+'">+</button>' +
+          '<button type="button" data-dec="'+idx+'" aria-label="Diminuir '+esc(m.name)+'">&minus;</button>' +
+          '<output aria-label="Quantidade de '+esc(m.name)+'">'+q+'</output>' +
+          '<button type="button" data-inc="'+idx+'" aria-label="Aumentar '+esc(m.name)+'">+</button>' +
         '</div>' +
-        '<span class="line-total">'+fmt(m.price*q)+'</span>' +
+        '<span class="line-total">'+fmt(lineUnitTotal(line)*q)+'</span>' +
       '</li>';
     }).join("");
 
@@ -2755,19 +2996,19 @@
 
     body.querySelectorAll("[data-inc]").forEach(function(b){
       b.addEventListener("click", function(){
-        var id=b.getAttribute("data-inc"); cart[id]++; renderOrder();
+        cart[+b.getAttribute("data-inc")].qty++; renderOrder();
       });
     });
     body.querySelectorAll("[data-dec]").forEach(function(b){
       b.addEventListener("click", function(){
-        var id=b.getAttribute("data-dec");
-        cart[id]--; if (cart[id]<=0) delete cart[id];
+        var idx=+b.getAttribute("data-dec");
+        cart[idx].qty--; if (cart[idx].qty<=0) cart.splice(idx,1);
         renderOrder();
         if (!cartCount()) closeSheet();
       });
     });
     byId("clearOrder").addEventListener("click", function(){
-      cart = {}; appliedCoupon = null; couponInputValue = ""; couponFeedbackText = "";
+      cart = []; appliedCoupon = null; couponInputValue = ""; couponFeedbackText = "";
       renderOrder(); closeSheet();
     });
     byId("couponInput").addEventListener("input", function(){
@@ -2876,9 +3117,12 @@
 
   function orderText(){
     var lines = ["Pedido — Pancho Burguer", ""];
-    Object.keys(cart).forEach(function(id){
-      var m=item(id);
-      if (m) lines.push(cart[id]+"x "+m.name+" — "+fmt(m.price*cart[id]));
+    cart.forEach(function(line){
+      var m=item(line.id);
+      if (!m) return;
+      lines.push(line.qty+"x "+m.name+" — "+fmt(lineUnitTotal(line)*line.qty));
+      var opts = lineOptionsText(line);
+      if (opts) lines.push("   " + opts);
     });
     lines.push("", "Subtotal: "+fmt(cartTotal()));
     if (appliedCoupon && couponDiscount() > 0){
@@ -3056,8 +3300,7 @@
         byId("reorderFeedback").textContent = "Esse item não está no cardápio no momento. Veja as opções atuais no cardápio acima.";
         return;
       }
-      cart[id] = (cart[id] || 0) + 1;
-      renderOrder();
+      openAddonPicker(m, "cliente");
       byId("reorderFeedback").textContent = m.name + " entrou no carrinho — toque em Carrinho na barra abaixo para fechar.";
     });
   });
@@ -3066,11 +3309,11 @@
   var STAGES = ["Novos", "Em preparo", "Saiu para entrega"];
   var NEXT = ["Aceitar e preparar", "Saiu para entrega", "Marcar entregue"];
   var orders = [
-    { n:"#1042", who:"Marina S.", what:"1x Bacon Burguer · 1x Fritas", total:56, stage:0, when:"agora" },
-    { n:"#1041", who:"Rafael T.", what:"2x Tropical Burguer", total:52, stage:0, when:"há 4 min" },
-    { n:"#1040", who:"Juliana P.", what:"1x Double Burguer · 1x Coca-Cola Lata", total:39, stage:1, when:"há 12 min" },
-    { n:"#1039", who:"Carlos M.", what:"1x House Burguer", total:25, stage:1, when:"há 18 min" },
-    { n:"#1038", who:"Beatriz L.", what:"1x Combo Sexta Tropical", total:60, stage:2, when:"há 26 min" }
+    { n:"#1042", who:"Marina S.", address:"Rua Athanásio Rosa, 120 — Centro", what:"1x Bacon Burguer · 1x Fritas", total:56, stage:0, when:"agora" },
+    { n:"#1041", who:"Rafael T.", address:"Rua João Sotter Corrêa, 85 — Amizade", what:"2x Tropical Burguer", total:52, stage:0, when:"há 4 min" },
+    { n:"#1040", who:"Juliana P.", address:"Rua 28 de Agosto, 450 — Centro", what:"1x Double Burguer · 1x Coca-Cola Lata", total:39, stage:1, when:"há 12 min" },
+    { n:"#1039", who:"Carlos M.", address:"Rua Irineu Vilela Veiga, 180 — Centro", what:"1x House Burguer", total:25, stage:1, when:"há 18 min" },
+    { n:"#1038", who:"Beatriz L.", address:"Rua Emilio Flemming, 220 — Bananal do Sul", what:"1x Combo Sexta Tropical", total:60, stage:2, when:"há 26 min" }
   ];
   function renderKanban(){
     var wrap = byId("kanban");
@@ -3079,7 +3322,7 @@
       var cards = list.length ? list.map(function(o){
         return '<article class="kcard">' +
           '<div class="khead"><b>' + o.n + ' · ' + o.who + '</b><span>' + o.when + '</span></div>' +
-          '<p>' + o.what + '</p>' +
+          '<p>' + o.what + '</p>' + (o.address ? '<p>' + esc(o.address) + ' · Guaramirim/SC</p>' : '') +
           '<div class="kfoot"><b>' + fmt(o.total) + '</b>' +
           '<button type="button" class="btn-small" data-advance="' + o.n + '">' + NEXT[s] + '</button></div>' +
         '</article>';
@@ -3138,12 +3381,12 @@
      nome, WhatsApp, endereço e pedido já estão prontos.
      Neste modelo tudo fica na memória da página. */
   var clients = [
-    { name:"Marina Souza", phone:"(47) 98888-1042", digits:"47988881042",
-      address:"Rua XV de Novembro, 120 — Centro", km:3, status:"ativa", email:"marina@exemplo.com" },
-    { name:"Rafael Teixeira", phone:"(47) 97777-1041", digits:"47977771041",
-      address:"Rua Padre Antônio, 85 — Amizade", km:6, status:"aguardando", email:"" }
+    { name:"Marina Souza", phone:"(47) 98888-1042", digits:"47988881042", address:"Rua Athanásio Rosa, 120 — Centro, Guaramirim/SC",
+      address:"Rua Athanásio Rosa, 120 — Centro, Guaramirim/SC", km:3, status:"ativa", email:"marina@exemplo.com" },
+    { name:"Rafael Teixeira", phone:"(47) 97777-1041", digits:"47977771041", address:"Rua João Sotter Corrêa, 85 — Amizade, Guaramirim/SC",
+      address:"Rua João Sotter Corrêa, 85 — Amizade, Guaramirim/SC", km:6, status:"aguardando", email:"" }
   ];
-  var manualCart = { "bacon-burguer":1 };
+  var manualCart = [{ key:"bacon-burguer|inicial", id:"bacon-burguer", qty:1, options:[{group:"Escolha a sua porção",name:"Batata palito",price:0,qty:1}], note:"" }];
   var manualCat = "Hambúrgueres";
   var manualMode = "entrega";
   var nextOrderNumber = 1044;
@@ -3151,7 +3394,7 @@
   /* exemplo que o link abre mesmo antes de o dono criar um pedido */
   var pendingActivation = {
     name:"Maria Clara", phone:"(47) 97777-2020", digits:"47977772020",
-    address:"Rua das Flores, 450 — Centro",
+    address:"Rua 28 de Agosto, 450 — Centro, Guaramirim/SC",
     orderNumber:"#1043", orderWhat:"1x Bacon Burguer", total:33,
     firstItemId:"bacon-burguer", token:"exemplo", activated:false, email:""
   };
@@ -3168,12 +3411,10 @@
   function firstName(name){ return String(name || "").trim().split(/\s+/)[0] || "cliente"; }
 
   function manualCount(){
-    var n = 0; for (var k in manualCart) n += manualCart[k]; return n;
+    return manualCart.reduce(function(n,l){ return n + l.qty; }, 0);
   }
   function manualSubtotal(){
-    var t = 0;
-    for (var k in manualCart){ var m = item(k); if (m) t += m.price * manualCart[k]; }
-    return t;
+    return manualCart.reduce(function(t,l){ return t + lineUnitTotal(l) * l.qty; }, 0);
   }
   function manualFeeInfo(){
     if (manualMode === "retirada") return { fee:0, ok:deliveryCfg.pickup, label:"Retirada no balcão", feeText:"Sem taxa" };
@@ -3197,27 +3438,29 @@
         (c.name === manualCat ? ' class="active" aria-current="true"' : '') + '>' + esc(c.name) + '</button>';
     }).join("");
     byId("manualItems").innerHTML = MENU.filter(function(m){ return m.cat === manualCat && m.active; }).map(function(m){
-      var q = manualCart[m.id] || 0;
+      var q = countItemInLines(manualCart, m.id);
       return '<button type="button" data-manual-add="' + m.id + '" aria-label="Adicionar ' + esc(m.name) + ' ao pedido manual">' +
         '<span>' + esc(m.name) + (q ? ' · ' + q + ' no pedido' : '') + '</span><b>' + fmt(m.price) + '</b></button>';
     }).join("");
   }
   function renderManualLines(){
-    var ids = Object.keys(manualCart).filter(function(k){ return manualCart[k] > 0 && item(k); });
-    if (!ids.length){
+    var lines = manualCart.filter(function(l){ return l.qty > 0 && item(l.id); });
+    if (!lines.length){
       byId("manualLines").innerHTML = '<li class="manual-empty" style="border-bottom:0">Nenhum item ainda. Toque num item acima para adicionar.</li>';
       return;
     }
-    byId("manualLines").innerHTML = ids.map(function(id){
-      var m = item(id), q = manualCart[id];
+    byId("manualLines").innerHTML = lines.map(function(line){
+      var m = item(line.id), q = line.qty, idx = manualCart.indexOf(line);
+      var opts = lineOptionsText(line);
       return '<li>' +
-        '<div class="name"><b>' + esc(m.name) + '</b><span>' + fmt(m.price) + ' cada</span></div>' +
+        '<div class="name"><b>' + esc(m.name) + '</b><span>' + fmt(lineUnitTotal(line)) + ' cada</span>' +
+        (opts ? '<span class="line-options">' + esc(opts) + '</span>' : '') + '</div>' +
         '<div class="qty">' +
-          '<button type="button" data-manual-dec="' + id + '" aria-label="Diminuir ' + esc(m.name) + '">&minus;</button>' +
+          '<button type="button" data-manual-dec="' + idx + '" aria-label="Diminuir ' + esc(m.name) + '">&minus;</button>' +
           '<output aria-label="Quantidade de ' + esc(m.name) + '">' + q + '</output>' +
-          '<button type="button" data-manual-inc="' + id + '" aria-label="Aumentar ' + esc(m.name) + '">+</button>' +
+          '<button type="button" data-manual-inc="' + idx + '" aria-label="Aumentar ' + esc(m.name) + '">+</button>' +
         '</div>' +
-        '<span class="line-total">' + fmt(m.price * q) + '</span>' +
+        '<span class="line-total">' + fmt(lineUnitTotal(line) * q) + '</span>' +
       '</li>';
     }).join("");
   }
@@ -3244,7 +3487,7 @@
     byId("manualTotal").textContent = fmt(sub + (manualCount() ? fee.fee : 0));
     var problem = manualValidation();
     var hint = byId("manualHint");
-    hint.textContent = problem || "Tudo certo. Ao criar, o sistema avisa o Pancher no WhatsApp, automaticamente.";
+    hint.textContent = problem || "Pronto para criar.";
     hint.className = "fee-msg" + (problem ? " warn" : "");
     byId("manualCreate").disabled = !!problem;
   }
@@ -3257,16 +3500,13 @@
   function renderClientStatus(client, searched){
     var box = byId("manualClientStatus");
     if (client && client.status === "ativa"){
-      box.innerHTML = "<b>Pancher já cadastrado, conta ativa.</b> " + esc(client.name) +
-        " já ativou a conta com o e-mail " + esc(client.email) +
-        ". Nome e endereço vieram prontos; a mensagem do sistema leva só o resumo do pedido e o acompanhamento, sem link de ativação.";
+      box.innerHTML = "<b>" + esc(client.name) + "</b> · conta ativa · " + esc(client.address);
     } else if (client){
-      box.innerHTML = "<b>Pancher já cadastrado, conta aguardando ativação.</b> " + esc(client.name) +
-        " ainda não ativou a conta. Ao criar o pedido, o sistema manda um novo link de ativação junto com o resumo.";
+      box.innerHTML = "<b>" + esc(client.name) + "</b> · aguardando ativação · " + esc(client.address);
     } else if (searched){
-      box.innerHTML = "<b>Pancher novo.</b> Não achamos esse WhatsApp. Confira nome e endereço: o cadastro é criado uma vez só, já com este pedido, e o sistema manda o link para o Pancher ativar a conta do Clube Panchers com e-mail e senha.";
+      box.innerHTML = "<b>Pancher novo.</b>";
     } else {
-      box.innerHTML = "<b>Pancher novo neste exemplo.</b> Toque em <b>Buscar</b> para conferir o WhatsApp antes de montar — se o Pancher já existir, nome e endereço vêm prontos e nada é cadastrado de novo.";
+      box.innerHTML = "<b>Pancher novo.</b>";
     }
   }
 
@@ -3289,18 +3529,16 @@
   byId("manualItems").addEventListener("click", function(e){
     var btn = e.target.closest("[data-manual-add]");
     if (!btn) return;
-    var id = btn.getAttribute("data-manual-add");
-    manualCart[id] = (manualCart[id] || 0) + 1;
-    byId("manualAddFeedback").textContent = item(id).name + " entrou no pedido manual.";
-    renderManual();
+    var m = item(btn.getAttribute("data-manual-add"));
+    if (m) openAddonPicker(m, "manual");
   });
   byId("manualLines").addEventListener("click", function(e){
     var inc = e.target.closest("[data-manual-inc]");
     var dec = e.target.closest("[data-manual-dec]");
-    if (inc){ manualCart[inc.getAttribute("data-manual-inc")]++; renderManual(); }
+    if (inc){ manualCart[+inc.getAttribute("data-manual-inc")].qty++; renderManual(); }
     if (dec){
-      var id = dec.getAttribute("data-manual-dec");
-      manualCart[id]--; if (manualCart[id] <= 0) delete manualCart[id];
+      var idx = +dec.getAttribute("data-manual-dec");
+      manualCart[idx].qty--; if (manualCart[idx].qty <= 0) manualCart.splice(idx,1);
       renderManual();
     }
   });
@@ -3327,8 +3565,12 @@
     var note = byId("manualNote").value.trim();
     var fee = manualFeeInfo();
     var total = manualSubtotal() + fee.fee;
-    var ids = Object.keys(manualCart).filter(function(k){ return manualCart[k] > 0 && item(k); });
-    var what = ids.map(function(id){ return manualCart[id] + "x " + item(id).name; }).join(" · ");
+    var manualLines = manualCart.filter(function(l){ return l.qty > 0 && item(l.id); });
+    var ids = manualLines.map(function(l){ return l.id; });
+    var what = manualLines.map(function(l){
+      var opts = lineOptionsText(l);
+      return l.qty + "x " + item(l.id).name + (opts ? " (" + opts + ")" : "");
+    }).join(" · ");
     var orderNumber = "#" + (nextOrderNumber++);
 
     /* cadastro uma vez só: reaproveita se o WhatsApp já existe */
@@ -3342,7 +3584,7 @@
     }
 
     orders.unshift({
-      n:orderNumber, who:name,
+      n:orderNumber, who:name, address:address,
       what:what + (note ? " (" + note + ")" : ""),
       total:total, stage:0, when:"agora · manual"
     });
@@ -3388,15 +3630,12 @@
       link.href = "#cliente";
       link.textContent = "Acompanhar meu pedido";
     }
-    byId("manualResultNote").textContent =
-      "Pedido " + orderNumber + " criado e já visível em Pedidos ao vivo. Esta é a mensagem que o sistema envia sozinho para o WhatsApp de " +
-      firstName(name) + " — o dono não digita nem envia nada." +
-      (needsActivation ? " O botão abaixo é o link de ativação que vai na mensagem; toque para ver a página como o Pancher vê." : "");
+    byId("manualResultNote").textContent = "Pedido " + orderNumber + " criado.";
     byId("manualResult").hidden = false;
     byId("manualCopyFeedback").textContent = "";
     renderClientStatus(client, true);
 
-    manualCart = {};
+    manualCart = [];
     byId("manualNote").value = "";
     byId("manualAddFeedback").textContent = "";
     renderManual();
@@ -3405,7 +3644,7 @@
 
   byId("manualCopyMsg").addEventListener("click", function(){
     var feedback = byId("manualCopyFeedback");
-    function done(){ feedback.textContent = "Mensagem copiada. No sistema real, quem envia é o próprio sistema — copiar aqui é só para conferir o texto."; }
+    function done(){ feedback.textContent = "Mensagem copiada."; }
     function fallback(){
       var ta = document.createElement("textarea");
       ta.value = manualMessageText;
@@ -3492,8 +3731,7 @@
         byId("reorderFeedback").textContent = "Esse item não está no cardápio no momento. Veja as opções atuais no cardápio acima.";
         return;
       }
-      cart[id] = (cart[id] || 0) + 1;
-      renderOrder();
+      openAddonPicker(m, "cliente");
       byId("reorderFeedback").textContent = m.name + " entrou no carrinho — toque em Carrinho na barra abaixo para fechar.";
     });
     var history = byId("historyList");
@@ -3514,12 +3752,12 @@
   var loyalClients = [
     { name:"Marina Souza", phone:"(47) 98888-1042", digits:"47988881042", orders:23, spent:1438, pointsBase:1438, lastDays:2, favorite:"Bacon Burguer" },
     { name:"Rafael Teixeira", phone:"(47) 97777-1041", digits:"47977771041", orders:18, spent:1126, pointsBase:1126, lastDays:5, favorite:"Tropical Burguer" },
-    { name:"Juliana Prado", phone:"(47) 96666-1033", digits:"47966661033", orders:16, spent:984, pointsBase:984, lastDays:1, favorite:"Double Burguer" },
-    { name:"Beatriz Lima", phone:"(47) 95555-1028", digits:"47955551028", orders:14, spent:912, pointsBase:912, lastDays:3, favorite:"Combo Sexta Tropical" },
-    { name:"Carlos Mendes", phone:"(47) 94444-1019", digits:"47944441019", orders:11, spent:638, pointsBase:638, lastDays:21, favorite:"House Burguer" },
-    { name:"Fernanda Alves", phone:"(47) 93333-1014", digits:"47933331014", orders:9, spent:571, pointsBase:571, lastDays:34, favorite:"Pastel de carne" },
-    { name:"Diego Santos", phone:"(47) 92222-1009", digits:"47922221009", orders:8, spent:496, pointsBase:496, lastDays:7, favorite:"Smash Burguer" },
-    { name:"Camila Rocha", phone:"(47) 91111-1005", digits:"47911111005", orders:6, spent:389, pointsBase:389, lastDays:12, favorite:"Açaí" }
+    { name:"Juliana Prado", phone:"(47) 96666-1033", digits:"47966661033", address:"Rua 28 de Agosto, 450 — Centro, Guaramirim/SC", orders:16, spent:984, pointsBase:984, lastDays:1, favorite:"Double Burguer" },
+    { name:"Beatriz Lima", phone:"(47) 95555-1028", digits:"47955551028", address:"Rua Emilio Flemming, 220 — Bananal do Sul, Guaramirim/SC", orders:14, spent:912, pointsBase:912, lastDays:3, favorite:"Combo Sexta Tropical" },
+    { name:"Carlos Mendes", phone:"(47) 94444-1019", digits:"47944441019", address:"Rua Irineu Vilela Veiga, 180 — Centro, Guaramirim/SC", orders:11, spent:638, pointsBase:638, lastDays:21, favorite:"House Burguer" },
+    { name:"Fernanda Alves", phone:"(47) 93333-1014", digits:"47933331014", address:"Rua João Lombardi, 95 — Vila Amizade, Guaramirim/SC", orders:9, spent:571, pointsBase:571, lastDays:34, favorite:"Pastel de carne" },
+    { name:"Diego Santos", phone:"(47) 92222-1009", digits:"47922221009", address:"Rua Claudio Tomaselli, 310 — Recanto Feliz, Guaramirim/SC", orders:8, spent:496, pointsBase:496, lastDays:7, favorite:"Smash Burguer" },
+    { name:"Camila Rocha", phone:"(47) 91111-1005", digits:"47911111005", address:"Estrada Bananal do Sul, 720 — Beira Rio, Guaramirim/SC", orders:6, spent:389, pointsBase:389, lastDays:12, favorite:"Açaí" }
   ];
   var selectedLoyal = { "47988881042":true, "47977771041":true, "47966661033":true };
   var loyalFilter = "fieis";
@@ -3600,7 +3838,7 @@
         '<div class="loyal-main"><b>' + esc(c.name) + '</b>' +
           '<span>' + esc(loyalSegment(c)) + ' · ' + c.orders + ' pedidos · ' + esc(lastOrderLabel(c)) + '</span>' +
           '<span>Costuma pedir: ' + esc(c.favorite) + ' · ' + esc(c.phone) + '</span>' +
-          '<span class="loyal-points">' + pointsFor(c).toLocaleString("pt-BR") + ' pontos só na simulação a definir com o dono</span>' +
+          '<span>' + esc(c.address || "") + '</span>' +
         '</div>' +
         '<div class="loyal-side">' +
           '<span class="loyal-spent">' + fmt(c.spent) + '</span>' +
@@ -3948,8 +4186,8 @@
     updatePainelStats();
   }
   function dropFromCarts(id){
-    delete cart[id];
-    delete manualCart[id];
+    cart = cart.filter(function(l){ return l.id !== id; });
+    manualCart = manualCart.filter(function(l){ return l.id !== id; });
   }
 
   function renderAdminMenu(){
